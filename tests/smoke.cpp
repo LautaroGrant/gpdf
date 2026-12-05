@@ -359,6 +359,9 @@ int main(int argc, char** argv) {
         {
             PdfDocument protectedPdf;
             QString restricted=QFileInfo(QString::fromUtf8(__FILE__)).absolutePath()+"/data/annotations-restricted.pdf";
+            bool passwordRequired=false;
+            require(!protectedPdf.open(restricted,{},&passwordRequired) && passwordRequired,"encrypted PDF requests password");
+            require(!protectedPdf.open(directory+"/missing.pdf",{},&passwordRequired) && !passwordRequired,"missing file clears password request");
             require(protectedPdf.open(restricted,"read-only"),"open restricted PDF with reader password");
             auto revision=protectedPdf.revision();
             PdfDocument::AnnotationCopy copied; copied.type=FPDF_ANNOT_TEXT; copied.rect=QRectF(50,600,20,20); copied.text="Copiada";

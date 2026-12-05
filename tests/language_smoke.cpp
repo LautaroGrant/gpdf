@@ -39,6 +39,13 @@ int main(int argc,char** argv) {
         settings.setValue("shortcuts/rotateClockwiseAction","R");
         settings.setValue("shortcuts/saveFileAction","Ctrl+Alt+G"); settings.sync();
         Window window; window.show(); app.processEvents();
+        auto startupTheme=window.findChild<QAction*>("darkModeAction");
+        require(startupTheme && startupTheme->isChecked(),"fresh settings default to dark mode");
+        startupTheme->trigger();
+        {
+            Window reopened;
+            require(!reopened.findChild<QAction*>("darkModeAction")->isChecked(),"saved light mode overrides the new default");
+        }
         require(window.findChild<QSpinBox*>("highlightOpacity")->value()==(english ? 35 : 80),"highlight default migrates while custom opacity is preserved");
         auto professional=window.findChild<QAction*>("professionalModeAction");
         auto tools=window.findChild<QToolBar*>("mainToolbar");
@@ -225,9 +232,12 @@ int main(int argc,char** argv) {
             require(menu && GetMenuItemCount(menu)==7,"native menu count");
             require(!GetSubMenu(menu,4),"Shortcuts is a direct native button");
             require(!GetSubMenu(menu,5),"Workbench is a direct native button");
-            GetMenuStringW(menu,5,text,64,MF_BYPOSITION);require(QString::fromWCharArray(text)=="Workbench","Workbench name is identical in both languages");
+            GetMenuStringW(menu,4,text,64,MF_BYPOSITION);
+            if(!english) require(QString::fromWCharArray(text)=="A&tajos","Spanish shortcuts menu uses Alt+T");
+            GetMenuStringW(menu,5,text,64,MF_BYPOSITION);
+            require(QString::fromWCharArray(text)==(english ? "Workbench" : "&Workbench"),"Spanish Workbench uses Alt+W");
             GetMenuStringW(menu,6,text,64,MF_BYPOSITION);
-            require(QString::fromWCharArray(text)==(english ? "&Help" : "&Ayuda"),"native Help translation");
+            require(QString::fromWCharArray(text)==(english ? "&Help" : "A&yuda"),"Spanish Help uses Alt+Y");
         }
 #endif
         bool aboutCorrect=false;

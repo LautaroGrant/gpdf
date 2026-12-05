@@ -104,14 +104,24 @@ int main(int argc,char** argv) {
         {
             Window window; window.openDocument(longScan); tick(window);
             auto bar=window.findChild<QToolBar*>("ocrToolbar"); auto apply=window.findChild<QPushButton*>("ocrApply");
-            require(!bar->isHidden() && !apply->isHidden(),"16 pages requires confirmation");
+            auto offer=window.findChild<QAction*>("ocrOfferAction");
+            auto rotate=window.findChild<QAction*>("rotateClockwiseAction");
+            auto tools=window.findChild<QToolBar*>("centerTools");
+            const auto actions=tools->actions();
+            const int rotateIndex=actions.indexOf(rotate);
+            require(bar->isHidden() && offer->isVisible() && rotateIndex>=0 && actions.indexOf(offer)==rotateIndex+2
+                    && actions[rotateIndex+1]->isSeparator() && actions[rotateIndex+1]->isVisible(),
+                    "16 pages offers OCR after the rotation separator without opening an extra bar");
+            require(offer->toolTip().contains("Apply OCR to search and select their text.") || offer->toolTip().contains("Aplicar OCR permitirá buscar y seleccionar su texto."),
+                    "OCR offer explains the benefit in its tooltip");
             auto menuAction=window.findChild<QAction*>("ocrDocumentAction");
             require(menuAction && menuAction->isEnabled(),"OCR menu enabled for scanned document");
             auto entries=window.findChild<QMenu*>("viewMenu")->actions(); int position=entries.indexOf(menuAction);
             require(position>0 && position+2<entries.size() && entries[position-1]->isSeparator() && entries[position+1]->menu()==window.findChild<QMenu*>("ocrPolicyMenu") && entries[position+2]->isSeparator(),"OCR action and policy submenu share their own section");
             capture(window,"ocr-prompt");
             tick(window,8); require(!pageView(window)->pdf.hasOcr(0),"prompt does not start recognition");
-            menuAction->trigger(); require(apply->isHidden() && !bar->isHidden() && !menuAction->isEnabled(),"menu starts OCR and disables duplicate activation");
+            offer->trigger(); require(!offer->isVisible() && apply->isHidden() && !bar->isHidden() && !menuAction->isEnabled(),"toolbar starts OCR and disables duplicate activation");
+            require(!actions[rotateIndex+1]->isVisible(),"OCR separator hides with the offer");
             window.findChild<QPushButton*>("ocrCancel")->click(); tick(window,8);
             require(bar->isHidden(),"cancel confirmed OCR remains dismissed");
             require(menuAction->isEnabled(),"cancelled OCR can resume from menu");
@@ -119,14 +129,15 @@ int main(int argc,char** argv) {
         {
             Window window; window.openDocument(mixed); tick(window,6);
             auto bar=window.findChild<QToolBar*>("ocrToolbar");
-            require(bar->isHidden(),"first five native pages do not trigger OCR");
+            auto offer=window.findChild<QAction*>("ocrOfferAction");
+            require(bar->isHidden() && !offer->isVisible(),"first five native pages do not trigger OCR");
             require(!window.findChild<QAction*>("ocrDocumentAction")->isEnabled(),"native PDF disables OCR menu");
             tick(window,20); require(bar->isHidden(),"idle does not scan sixth page");
             pageView(window)->activate(5); tick(window);
-            require(!bar->isHidden() && !window.findChild<QPushButton*>("ocrApply")->isHidden(),"visiting mixed scan beyond sample offers OCR");
-            window.findChild<QPushButton*>("ocrCancel")->click();
+            require(bar->isHidden() && offer->isVisible(),"visiting mixed scan beyond sample offers OCR in the main toolbar");
+            offer->trigger(); window.findChild<QPushButton*>("ocrCancel")->click();
             window.openDocument(longScan); tick(window);
-            require(!bar->isHidden(),"dismissal belongs to its own document");
+            require(bar->isHidden() && offer->isVisible(),"dismissal belongs to its own document");
         }
         {
             Window window; window.openDocument(blank); tick(window,10);

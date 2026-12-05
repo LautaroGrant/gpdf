@@ -7,6 +7,7 @@ struct PageViewRenderTest {
  static void verify(PageView& v,QApplication& app) {
   auto require=[](bool ok,const char* why){if(!ok) throw std::runtime_error(why);};
   auto settle=[&]{QElapsedTimer t;t.start();while(t.elapsed()<700){app.processEvents();QThread::msleep(1);}};
+  require(!v.sizes.last().isValid(),"single page layout defers distant page dimensions");
   settle();
   require(v.cache.contains(0),"visible page rendered");
   require(v.previewCache.contains(1) && !v.cache.contains(1),"next page has only a lightweight preview");

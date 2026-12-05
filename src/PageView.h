@@ -67,6 +67,7 @@ public:
     QThreadPool workers;
     void shutdownWorkers() { neighborTimer.stop(); workers.clear(); workers.waitForDone(); }
     ~PageView() override { shutdownWorkers(); qApp->removeEventFilter(this); }
+    bool textEditing() const { return textEditor!=nullptr; }
     bool finishText() {
         if(!textEditor) return true;
         auto value=textInput->toPlainText();
@@ -154,7 +155,7 @@ public:
         beginText({draft["x"].toDouble(),draft["y"].toDouble()},draft["index"].toInt(-1));
         if(textInput) textInput->setPlainText(draft["text"].toString());
     }
-    void newDocument() { draggingText=dragCandidate=false; invalidateCache(); resetSelection(); searchPage=-1; searchRects.clear(); sizes.clear(); for(int i=0;i<pdf.pageCount();++i) sizes.append(pdf.pageSize(i)); }
+    void newDocument() { draggingText=dragCandidate=false; invalidateCache(); resetSelection(); searchPage=-1; searchRects.clear(); sizes.clear(); }
     void refresh() {
         hideComment();
         invalidateCache(pdf.pageIndex(),true);
@@ -174,7 +175,7 @@ public:
     void setZoom(double value) { hideComment(); if(qFuzzyCompare(scale,value)) return; scale=value; invalidateCache(-1,true); rebuild(); update(); }
     void setFit(Fit value) { hideComment(); if(fit==value) return; fit=value; invalidateCache(-1,true); rebuild(); update(); }
     void setRotation(int value) { hideComment(); rotation=(value%4+4)%4; invalidateCache(); rebuild(); update(); }
-    QSizeF displaySize(int index) const { auto size=sizes[index]; return rotation%2 ? QSizeF(size.height(),size.width()) : size; }
+    QSizeF displaySize(int index) const { auto size=pageDimensions(index); return rotation%2 ? QSizeF(size.height(),size.width()) : size; }
     void setViewportSize(QSize size) {
         const bool widthChanged=viewportWidth!=size.width(),heightChanged=viewportHeight!=size.height();
         if(!widthChanged && !heightChanged) return;
@@ -183,11 +184,12 @@ public:
         if(widthChanged || fit!=Manual || !pdf.loaded()) { rebuild(); update(); }
     }
     void rebuild() {
-        if(sizes.size()!=pdf.pageCount()) { sizes.clear(); for(int i=0;i<pdf.pageCount();++i) sizes.append(pdf.pageSize(i)); }
-        pageRects.fill(QRectF(),pdf.pageCount());
+        const int count=pdf.pageCount();
+        if(sizes.size()!=count) sizes.fill(QSizeF(),count);
+        pageRects.fill(QRectF(),count);
         if(!pdf.loaded()) { setFixedSize(std::max(1,viewportWidth),std::max(1,viewportHeight)); return; }
         int start=mode==Continuous ? 0 : (mode==Double ? pdf.pageIndex()/2*2 : pdf.pageIndex());
-        int end=mode==Continuous ? pdf.pageCount() : std::min(pdf.pageCount(),start+(mode==Double ? 2 : 1));
+        int end=mode==Continuous ? count : std::min(count,start+(mode==Double ? 2 : 1));
         effectiveScale=scale;
         double spreadWidth=0,spreadHeight=0;
         for(int i=start;i<end;++i) { auto size=displaySize(i); spreadWidth=mode==Double ? spreadWidth+size.width() : std::max(spreadWidth,size.width()); spreadHeight=std::max(spreadHeight,size.height()); }
@@ -211,8 +213,7 @@ public:
             // Leave two pixels for rounding each page's rendered dimensions.
             if(fit==Manual) effectiveScale=std::min(scale,std::max(0.1,(fittingWidth-50.0)/width));
         }
-        double maxWidth=0;
-        for(int i=start;i<end;++i) maxWidth=std::max(maxWidth,displaySize(i).width()*effectiveScale);
+        const double maxWidth=spreadWidth*effectiveScale;
         double x=16,y=16,totalWidth=mode==Double ? 16 : maxWidth+32,maxHeight=0;
         for(int i=start;i<end;++i) {
             QSize size=(displaySize(i)*effectiveScale).toSize();
@@ -572,7 +573,12 @@ private:
     QWidget* textEditor=nullptr;
     QTextEdit* textInput=nullptr;
     QPointF textPoint;
-    QVector<QSizeF> sizes;
+    mutable QVector<QSizeF> sizes;
+    QSizeF pageDimensions(int index) const {
+        auto& size=sizes[index];
+        if(!size.isValid()) size=pdf.pageSize(index);
+        return size;
+    }
     QCache<int,QImage> cache;
     QCache<int,QImage> previewCache;
     std::atomic<int> cacheGeneration{0};
@@ -595,7 +601,7 @@ private:
         if(page<0) return;
         const int generation=cacheGeneration,turn=rotation;
         const quint64 revision=pdf.revision();
-        const QSize raster=sizes[page].scaled(QSizeF(512,512),Qt::KeepAspectRatio).toSize();
+        const QSize raster=pageDimensions(page).scaled(QSizeF(512,512),Qt::KeepAspectRatio).toSize();
         QPointer<PageView> target(this); neighborPending=true;
         workers.start([target,page,generation,turn,revision,raster]{
             QImage preview;

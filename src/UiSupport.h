@@ -59,6 +59,7 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
+#include <QGridLayout>
 #include <QSignalBlocker>
 #include <QComboBox>
 #include <QStylePainter>
@@ -97,14 +98,119 @@
 #include <functional>
 #include <algorithm>
 
+class ReaderToolbarLayout : public QGridLayout {
+public:
+    using QGridLayout::QGridLayout;
+
+    void setGeometry(const QRect& rect) override {
+        QGridLayout::setGeometry(rect);
+        auto* leftItem=itemAtPosition(0,0);
+        auto* centerItem=itemAtPosition(0,1);
+        auto* rightItem=itemAtPosition(0,2);
+        if(!leftItem || !centerItem || !rightItem) return;
+        auto* left=leftItem->widget();
+        auto* center=centerItem->widget();
+        auto* right=rightItem->widget();
+        const int firstX=left->geometry().right()+1+spacing();
+        const int lastX=right->x()-spacing()-center->width();
+        if(firstX>lastX) return;
+        const int centeredX=rect.x()+(rect.width()-center->width())/2;
+        center->move(std::clamp(centeredX,firstX,lastX),center->y());
+    }
+};
+
+class ReaderToolBar : public QToolBar {
+public:
+    using QToolBar::QToolBar;
+
+    void setFlatBottom(bool enabled) {
+        flatBottom=enabled;
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        QToolBar::paintEvent(event);
+        if(!flatBottom) return;
+
+        QStyleOptionToolBar option;
+        initStyleOption(&option);
+        // Fusion moves the shadow up one row when it adds a highlight below it.
+        const bool hasHighlight=option.positionOfLine==QStyleOptionToolBar::End ||
+                                option.positionOfLine==QStyleOptionToolBar::OnlyOne;
+        const int shadowY=option.rect.bottom()-int(hasHighlight);
+        QPainter painter(this);
+        painter.fillRect(option.rect.left(),shadowY,option.rect.width(),1,palette().brush(QPalette::Window));
+    }
+private:
+    bool flatBottom=false;
+};
+
+class ReaderToolbarLeftLayout : public QHBoxLayout {
+public:
+    ReaderToolbarLeftLayout(QWidget* parent,QToolBar* toolbar,QWidget* searchButton,QWidget* separator)
+        : QHBoxLayout(parent),toolbar(toolbar),searchButton(searchButton),separator(separator) {}
+
+    void setGeometry(const QRect& rect) override {
+        QHBoxLayout::setGeometry(rect);
+        if(!toolbar->isAncestorOf(parentWidget())) return;
+        const int start=parentWidget()->mapFrom(toolbar,QPoint()).x();
+        const int end=separator->geometry().center().x();
+        searchButton->move((start+end-searchButton->width())/2,searchButton->y());
+    }
+private:
+    QToolBar* toolbar;
+    QWidget* searchButton;
+    QWidget* separator;
+};
+
 #ifdef Q_OS_WIN
 // Disable only this window's transition animation while Qt restores its native frame.
 class DocumentTabBar : public QTabBar {
+    class CloseButton : public QAbstractButton {
+    public:
+        explicit CloseButton(QWidget* parent) : QAbstractButton(parent) {
+            setFocusPolicy(Qt::NoFocus);
+            setAttribute(Qt::WA_Hover);
+        }
+        QSize sizeHint() const override {
+            return {style()->pixelMetric(QStyle::PM_TabCloseIndicatorWidth,nullptr,this),
+                    style()->pixelMetric(QStyle::PM_TabCloseIndicatorHeight,nullptr,this)};
+        }
+    protected:
+        void paintEvent(QPaintEvent*) override {
+            QStyleOption option;
+            option.initFrom(this);
+            option.state |= QStyle::State_Selected;
+            if(isDown()) option.state |= QStyle::State_Sunken;
+            else if(underMouse()) option.state |= QStyle::State_Raised;
+            QStylePainter painter(this);
+            painter.drawPrimitive(QStyle::PE_IndicatorTabClose,option);
+        }
+    };
 public:
     std::function<void(int,QPoint)> detachRequested;
     std::function<void(int,QPoint,bool)> dragMoved;
     std::function<void()> dragFinished;
     void cancelDocumentDrag() { draggingTab=false; if(dragFinished) dragFinished(); }
+    void updateCloseButton(const QString& label) {
+        const auto side=static_cast<ButtonPosition>(style()->styleHint(QStyle::SH_TabBar_CloseButtonPosition,nullptr,this));
+        const int active=currentIndex();
+        for(int i=0;i<count();++i) {
+            for(auto position:{LeftSide,RightSide}) {
+                auto* button=tabButton(i,position);
+                if(button && (i!=active || position!=side)) {
+                    setTabButton(i,position,nullptr);
+                    button->deleteLater();
+                }
+            }
+        }
+        if(active<0 || tabButton(active,side)) return;
+        auto* button=new CloseButton(this);
+        button->setAccessibleName(label);
+        button->resize(button->sizeHint());
+        connect(button,&QAbstractButton::clicked,this,[this]{ emit tabCloseRequested(currentIndex()); });
+        setTabButton(active,side,button);
+    }
 protected:
     QSize tabSizeHint(int index) const override {
         auto size=QTabBar::tabSizeHint(index);

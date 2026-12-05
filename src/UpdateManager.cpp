@@ -47,7 +47,7 @@ std::optional<UpdateRelease> parseUpdateRelease(const QJsonObject& json,const QS
     }
     return release;
 }
-UpdateManager::UpdateManager(QWidget* parent):QObject(parent),window(parent),network(new QNetworkAccessManager(this)) {}
+UpdateManager::UpdateManager(QWidget* parent):QObject(parent),window(parent),network(nullptr) {}
 void UpdateManager::startAutomaticCheck() {
     if(automaticStarted) return;
     automaticStarted=true;
@@ -60,6 +60,7 @@ void UpdateManager::check(bool manual) {
         return;
     }
     busy=true;
+    if(!network) network=new QNetworkAccessManager(this);
     auto reply=network->get(request(QUrl("https://api.github.com/repos/LautaroGrant/gpdf/releases/latest")));
     reply->setReadBufferSize(1024*1024+1);
     connect(reply,&QNetworkReply::readyRead,this,[reply]{ if(reply->bytesAvailable()>1024*1024) reply->abort(); });

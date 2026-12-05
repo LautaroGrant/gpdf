@@ -1,5 +1,6 @@
 #include "Window.h"
 #include "UiFont.h"
+#include <QFontInfo>
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QPdfWriter>
@@ -228,6 +229,8 @@ int main(int argc,char** argv) {
             auto systemPalette=app.palette();
             systemPalette.setColor(QPalette::Window,QColor("#252b35"));
             app.setPalette(systemPalette);
+            QSettings themeSettings(QSettings::IniFormat,QSettings::UserScope,AppIdentity::settingsOrganization,AppIdentity::settingsApplication);
+            themeSettings.setValue("reading/darkMode",false);
             Window reader;
             const auto output=app.arguments()[2]; QDir().mkpath(output);
             reader.show();
@@ -336,9 +339,10 @@ int main(int argc,char** argv) {
             auto disabled=reader.findChild<QAction*>("ocrPolicy2");
             auto bar=reader.findChild<QToolBar*>("ocrToolbar");
             auto apply=reader.findChild<QAction*>("ocrDocumentAction");
+            auto offer=reader.findChild<QAction*>("ocrOfferAction");
             require(automatic && always && disabled && automatic->isChecked(),"OCR defaults to automatic with exclusive policy choices");
             reader.openDocument(scanned); tick();
-            require(!bar->isHidden() && apply->isEnabled(),"automatic OCR offers scanned large document without starting it");
+            require(bar->isHidden() && offer->isVisible() && apply->isEnabled(),"automatic OCR offers scanned large document in the main toolbar");
             disabled->trigger(); tick();
             require(disabled->isChecked() && !automatic->isChecked() && bar->isHidden() && apply->isEnabled(),"disabled OCR hides offers but permits explicit manual OCR");
             reader.openDocument(fixture); reader.openDocument(scanned); tick();
@@ -361,7 +365,7 @@ int main(int argc,char** argv) {
                 require(restored.findChild<QToolBar*>("ocrToolbar")->isHidden(),"persisted disabled mode opens scans silently");
             }
             automatic->trigger(); tick();
-            require(!bar->isHidden() && apply->isEnabled(),"restoring automatic OCR offers the scan again");
+            require(bar->isHidden() && offer->isVisible() && apply->isEnabled(),"restoring automatic OCR offers the scan again");
             reader.openDocument(fixture); always->trigger();
             for(int i=0;i<20;++i) tick();
             require(bar->isHidden(),"always OCR retains native text without unnecessary recognition");
@@ -378,7 +382,7 @@ int main(int argc,char** argv) {
             }
         }
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,directory.path());
-        { QSettings settings(QSettings::IniFormat,QSettings::UserScope,AppIdentity::settingsOrganization,AppIdentity::settingsApplication); settings.setValue("shortcuts/highlightAction","Ctrl+H"); settings.setValue("shortcuts/saveFileAction","Ctrl+S"); settings.setValue("shortcuts/saveAsFileAction","Ctrl+Shift+S"); settings.setValue("shortcuts/goPage","Ctrl+G"); settings.setValue("shortcuts/editSelectedAnnotationAction","F2"); }
+        { QSettings settings(QSettings::IniFormat,QSettings::UserScope,AppIdentity::settingsOrganization,AppIdentity::settingsApplication); settings.setValue("reading/darkMode",false); settings.setValue("shortcuts/highlightAction","Ctrl+H"); settings.setValue("shortcuts/saveFileAction","Ctrl+S"); settings.setValue("shortcuts/saveAsFileAction","Ctrl+Shift+S"); settings.setValue("shortcuts/goPage","Ctrl+G"); settings.setValue("shortcuts/editSelectedAnnotationAction","F2"); }
         {
             Window emptyWindow;
             emptyWindow.show();
@@ -396,23 +400,34 @@ int main(int argc,char** argv) {
             {
                 Window target; target.show(); app.processEvents();
                 auto hint=target.findChild<QLabel*>("fileDropHint");
+                auto outline=target.findChild<QFrame*>("fileDropOutline");
+                auto viewport=target.findChild<QScrollArea*>()->viewport();
                 QMimeData invalid; invalid.setUrls({QUrl("https://example.com/file.pdf"),QUrl::fromLocalFile(directory.path())});
                 QDragEnterEvent rejected(QPoint(30,30),Qt::CopyAction,&invalid,Qt::LeftButton,Qt::NoModifier);
                 QApplication::sendEvent(&target,&rejected);
-                require(!rejected.isAccepted() && hint->isHidden(),"invalid file drag keeps the hint hidden");
+                require(!rejected.isAccepted() && hint->isHidden() && outline->isHidden(),"invalid file drag keeps the preview hidden");
                 QMimeData files; files.setUrls({QUrl::fromLocalFile(external),QUrl::fromLocalFile(external)});
                 auto drop=[&](QWidget* surface) {
                     QDragEnterEvent enter(QPoint(30,30),Qt::CopyAction|Qt::MoveAction,&files,Qt::LeftButton,Qt::NoModifier);
                     QApplication::sendEvent(surface,&enter);
                     require(enter.isAccepted() && enter.dropAction()==Qt::CopyAction,"local PDF drag is accepted as copy");
-                    require(hint->isVisible(),"local PDF drag shows the drop hint");
+                    require(hint->isVisible() && outline->isVisible() &&
+                            outline->geometry()==QRect(viewport->mapTo(&target,QPoint()),viewport->size()),
+                            "local PDF drag outlines the reading area");
                     QDropEvent event(QPointF(30,30),Qt::CopyAction|Qt::MoveAction,&files,Qt::LeftButton,Qt::NoModifier);
                     QApplication::sendEvent(surface,&event); app.processEvents();
-                    require(hint->isHidden(),"drop hides the hint");
+                    require(hint->isHidden() && outline->isHidden(),"drop hides the preview");
                     require(event.isAccepted() && target.findChild<QTabBar*>("documentTabs")->count()==1,"PDF drop opens one document without duplicate tabs");
                 };
-                drop(target.findChild<QScrollArea*>()->viewport());
+                drop(viewport);
                 drop(&target);
+                QDragEnterEvent linkOnly(QPoint(30,30),Qt::LinkAction,&files,Qt::LeftButton,Qt::NoModifier);
+                QApplication::sendEvent(viewport,&linkOnly);
+                require(linkOnly.isAccepted() && linkOnly.dropAction()==Qt::LinkAction && outline->isVisible(),
+                        "link-only PDF drag advertises a non-destructive drop");
+                QDragLeaveEvent leave;
+                QApplication::sendEvent(viewport,&leave);
+                require(hint->isHidden() && outline->isHidden(),"leaving hides both PDF drop indicators");
             }
             Window reader; reader.openDocument(external);
             PageView* canvas=nullptr;
@@ -637,9 +652,18 @@ int main(int argc,char** argv) {
         if(QApplication::platformName()=="windows") {
             auto native=GetMenu(reinterpret_cast<HWND>(window.winId()));
             require(native && GetMenuItemCount(native)==7,"native menus include Workbench and Help as last menu");
+            for(int index:{0,1,2,3}) {
+                MENUINFO info{};
+                info.cbSize=sizeof(info);
+                info.fMask=MIM_STYLE;
+                auto popup=GetSubMenu(native,index);
+                require(GetMenuInfo(popup,&info) && !(info.dwStyle & MNS_NOCHECK) &&
+                        !(GetMenuState(popup,0,MF_BYPOSITION)&MF_OWNERDRAW),
+                        "light menus retain the Win32 margin and native drawing");
+            }
             require(!GetSubMenu(native,5),"Workbench opens directly without a dropdown");
             wchar_t helpTitle[32]{}; GetMenuStringW(native,6,helpTitle,32,MF_BYPOSITION);
-            require(QString::fromWCharArray(helpTitle)=="&Ayuda","Help is the last native menu");
+            require(QString::fromWCharArray(helpTitle)=="A&yuda","Help is the last native menu and uses Alt+Y");
             auto popup=GetSubMenu(native,0);
             require(popup && GetMenuItemCount(popup)==14,"native file menu sections available");
         }
@@ -1001,14 +1025,41 @@ int main(int argc,char** argv) {
         {
             auto professional=window.findChild<QAction*>("professionalModeAction");
             professional->trigger();
-            window.findChild<QAction*>("cancelContextAction")->trigger();
-            require(professional->isChecked(),"Escape action keeps professional mode enabled");
             {
                 Window restored;
                 require(restored.findChild<QAction*>("professionalModeAction")->isChecked(),"professional mode restored in a new window");
                 require(!restored.findChild<QAction*>("toggleToolbarAction")->isEnabled(),"restored professional mode disables toolbar toggle");
             }
-            professional->trigger();
+            require(view->finishText(),"finish edits before testing idle professional mode");
+            view->hideComment();
+            view->resetSelection();
+            view->setFocus();
+            QKeyEvent escape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+            QKeyEvent repeatedEscape(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier,QString(),true);
+            QApplication::sendEvent(view,&escape);
+            auto exitHint=window.findChild<QLabel*>("professionalExitHint");
+            require(professional->isChecked() && exitHint,"idle Escape starts the professional exit confirmation");
+            require(!exitHint->isHidden() && exitHint->x()<20 && exitHint->height()>0,
+                    "first Escape shows the professional exit hint at the lower left");
+            auto opacity=qobject_cast<QGraphicsOpacityEffect*>(exitHint->graphicsEffect());
+            require(opacity && opacity->opacity()==0,"professional exit hint starts transparent");
+            auto waitForHint=[](int duration) {
+                QEventLoop loop;
+                QTimer::singleShot(duration,Qt::PreciseTimer,&loop,&QEventLoop::quit);
+                loop.exec();
+            };
+            waitForHint(250);
+            require(opacity->opacity()==1,"professional exit hint fades in");
+            QApplication::sendEvent(view,&repeatedEscape);
+            require(professional->isChecked(),"holding Escape does not exit professional mode");
+            waitForHint(2000);
+            require(professional->isChecked() && exitHint->isHidden() && opacity->opacity()==0,"expired exit confirmation fades out");
+            QApplication::sendEvent(view,&escape);
+            waitForHint(250);
+            QApplication::sendEvent(view,&escape);
+            require(!professional->isChecked() && !exitHint->isHidden(),"second Escape exits immediately and starts fading the hint");
+            waitForHint(250);
+            require(exitHint->isHidden() && opacity->opacity()==0,"exit hint disappears after fading out");
             Window restored;
             require(!restored.findChild<QAction*>("professionalModeAction")->isChecked(),"disabled professional mode restored in a new window");
             require(restored.findChild<QToolBar*>("mainToolbar")->isHidden(),"empty normal window keeps toolbar hidden");
@@ -1187,11 +1238,16 @@ int main(int argc,char** argv) {
         require(view->pdf.note({100,650},"Cambio sin guardar"),"first document pending change");
         window.openDocument(second); app.processEvents();
         require(tabs->count()==2 && !tabsToolbar->isHidden() && view->pdf.pageCount()==2,"two documents show tabs");
+        const auto hasTabCloseButton=[tabs](int index) {
+            return tabs->tabButton(index,QTabBar::LeftSide) || tabs->tabButton(index,QTabBar::RightSide);
+        };
+        require(!hasTabCloseButton(0) && hasTabCloseButton(1),"inactive tab reserves no close button space");
         require(tabs->isMovable(),"document tabs allow dragging");
         tabs->moveTab(1,0); app.processEvents();
         require(tabs->currentIndex()==0 && view->pdf.pageCount()==2,"moving active tab preserves active PDF");
         tabs->setCurrentIndex(1); app.processEvents();
         require(view->pdf.pageCount()==5 && view->pdf.pageIndex()==2 && view->pdf.dirty(),"reordered tab restores original dirty document");
+        require(!hasTabCloseButton(0) && hasTabCloseButton(1),"close button follows tab selection after reordering");
         tabs->moveTab(0,1); app.processEvents();
         require(tabs->currentIndex()==0 && view->pdf.pageCount()==5,"moving inactive tab preserves active PDF");
         window.openDocument(second);
@@ -1249,6 +1305,19 @@ int main(int argc,char** argv) {
         require(horizontalBar->value()>0,"cursor right of anchor scrolls horizontally");
         QCursor::setPos(global-QPoint(150,0)); QMetaObject::invokeMethod(autoTimer,"timeout");
         require(horizontalBar->value()==0,"cursor left of anchor scrolls back");
+#ifdef Q_OS_WIN
+        using namespace NativeScrollCursor;
+        const QList<QPair<QPoint,Direction>> directions={
+            {{150,0},Right},{{-150,0},Left},{{150,150},DownRight},{{-150,-150},UpLeft},
+            {{-150,150},DownLeft},{{150,-150},UpRight},{{12,-12},Neutral}
+        };
+        for(const auto& [offset,direction]:directions) {
+            QCursor::setPos(global+offset);
+            QMetaObject::invokeMethod(autoTimer,"timeout");
+            require(handle(direction) && QApplication::overrideCursor()->pixmap().cacheKey()==cursor(direction).pixmap().cacheKey(),
+                    "horizontal and diagonal autoscroll use the corresponding native cursors");
+        }
+#endif
         view->setZoom(previousScale); view->setFit(previousFit); app.processEvents();
         QCursor::setPos(global+QPoint(0,150));
         int before=scrollArea->verticalScrollBar()->value(); QMetaObject::invokeMethod(autoTimer,"timeout");
@@ -1478,8 +1547,43 @@ int main(int argc,char** argv) {
         for(int y=0;y<zoomPreview.height();++y) for(int x=0;x<zoomPreview.width();++x) if(zoomPreview.pixelColor(x,y).lightness()<100) ++darkPixels;
         require(darkPixels>100,"zoom retains previous page rendering while replacement is pending");
         previewGuard.unlock();
+        auto verifyToolbarMargins=[&] {
+            QStyleOptionToolBar option;
+            option.initFrom(toolbar);
+            auto* style=toolbar->style();
+            const int margin=style->pixelMetric(QStyle::PM_ToolBarItemMargin,&option,toolbar)
+                           + style->pixelMetric(QStyle::PM_ToolBarFrameWidth,&option,toolbar);
+            require(margin>=2 && toolbar->layout()->contentsMargins()==QMargins(margin,margin-2,margin,margin-2),
+                    "main toolbar uses the same margin at each vertical edge");
+            auto searchButton=toolbar->findChild<QToolButton*>("searchToggle");
+            auto searchSeparator=toolbar->findChild<QFrame*>("searchToolsSeparator");
+            const qreal searchCenter=searchButton->mapTo(toolbar,QPoint()).x()+searchButton->width()/2.0;
+            const qreal separatorCenter=searchSeparator->mapTo(toolbar,QPoint()).x()+searchSeparator->width()/2.0;
+            require(std::abs(searchCenter-separatorCenter/2.0)<=1.0,
+                    "search button is centered between the toolbar edge and the separator");
+        };
+        verifyToolbarMargins();
+        const int lightMenuRow=menuView->actionGeometry(menuItems.first()).height();
         auto unmodified=view->pdf.render(1); auto dark=window.findChild<QAction*>("darkModeAction"); dark->trigger(); require(view->darkMode && view->pdf.render(1)==unmodified,"dark mode only changes display"); snapshot("study-dark");
+        verifyToolbarMargins();
+        const auto toolbarImage=toolbar->grab().toImage();
+        const int toolbarSample=toolbarImage.width()*4/5;
+        const QColor toolbarBackground=toolbar->palette().color(QPalette::Window);
+        const QColor lowerEdge=toolbarImage.pixelColor(toolbarSample,toolbarImage.height()-1);
+        const QColor lowerNeighbor=toolbarImage.pixelColor(toolbarSample,toolbarImage.height()-2);
+        require((lowerEdge==toolbarBackground || lowerNeighbor==toolbarBackground) &&
+                lowerEdge.lightness()>=toolbarBackground.lightness() && lowerNeighbor.lightness()>=toolbarBackground.lightness(),
+                "dark toolbar has no darker shadow below its background");
+        require(menuView->actionGeometry(menuItems.first()).height()==22 && lightMenuRow>20,
+                "dark Qt menu rows are 22 logical pixels");
+        require(QFontInfo(window.menuBar()->font()).pixelSize()==12 && QFontInfo(menuView->font()).pixelSize()==12,
+                "dark menu titles and rows match the Windows menu font size");
         require(!window.menuBar()->isHidden() && window.menuBar()->actions().size()==7,"dark menu bar exposes six menus and the direct Workbench action");
+        const auto darkMenus=window.menuBar()->actions();
+        require(QKeySequence::mnemonic(darkMenus[4]->text())==QKeySequence("Alt+T") &&
+                QKeySequence::mnemonic(darkMenus[5]->text())==QKeySequence("Alt+W") &&
+                QKeySequence::mnemonic(darkMenus[6]->text())==QKeySequence("Alt+Y"),
+                "dark menu bar exposes the Spanish Alt access keys");
 #ifdef Q_OS_WIN
         if(QApplication::platformName()=="windows") require(GetMenu(reinterpret_cast<HWND>(window.winId()))==nullptr,"dark mode replaces native menu with themed Qt menu");
 #endif
@@ -1544,6 +1648,7 @@ int main(int argc,char** argv) {
         app.processEvents();
         for(auto group:{QPalette::Active,QPalette::Inactive,QPalette::Disabled}) {
             for(auto widget:window.findChildren<QWidget*>()) {
+                if(widget->objectName()=="professionalExitHint" || widget->objectName()=="fileDropOutline") continue;
                 for(auto role:{QPalette::Window,QPalette::Base,QPalette::Button,QPalette::AlternateBase,QPalette::ToolTipBase})
                     require(widget->palette().color(group,role).lightness()>200,"all light UI surfaces restored after dark mode");
             }
@@ -1589,6 +1694,17 @@ int main(int argc,char** argv) {
         auto centerToolbar=window.findChild<QToolBar*>("centerTools");
         require(zoomPercent->isVisible() && centerToolbar->geometry().bottom()<=window.findChild<QWidget*>("toolbarHost")->height(),"compact toolbar keeps zoom visible");
         require(centerToolbar->width()>=centerToolbar->sizeHint().width(),"compact toolbar does not overflow page and zoom controls"); snapshot("compact-toolbar");
+        auto toolbarGrid=qobject_cast<QGridLayout*>(toolbarHost->layout());
+        int row,column,rowSpan,columnSpan;
+        toolbarGrid->getItemPosition(toolbarGrid->indexOf(centerToolbar),&row,&column,&rowSpan,&columnSpan);
+        require(row==0,"shrinking the window keeps reading controls in the toolbar's first row");
+        auto leftTools=window.findChild<QWidget*>("toolbarLeft");
+        auto rightTools=window.findChild<QWidget*>("toolbarRight");
+        require(centerToolbar->x()>leftTools->geometry().right() && centerToolbar->geometry().right()<rightTools->x(),
+                "reading controls fit between the side groups at narrow widths");
+        window.resize(1600,760); app.processEvents();
+        require(std::abs(centerToolbar->geometry().center().x()-toolbarHost->rect().center().x())<=1,
+                "reading controls align with the toolbar midpoint when there is room");
         window.resize(normalSize); app.processEvents();
         auto thumbnailList=window.findChild<QListWidget*>("thumbnails"); require(thumbnailList->movement()==QListView::Static && thumbnailList->dragDropMode()==QAbstractItemView::NoDragDrop,"thumbnails cannot be rearranged");
         require(window.exportAnnotationsTo(directory.path()+"/summary.html"),"export all document annotations"); QFile summary(directory.path()+"/summary.html"); require(summary.open(QIODevice::ReadOnly),"read exported summary"); auto summaryText=QString::fromUtf8(summary.readAll()); require(summaryText.contains("Página 1") && summaryText.contains("Página 2") && summaryText.contains("Movible"),"export includes page references and text");
@@ -1993,7 +2109,18 @@ int main(int argc,char** argv) {
             QTimer dismiss; bool prompted=false; QObject::connect(&dismiss,&QTimer::timeout,[&]{ for(auto widget:QApplication::topLevelWidgets()) if(auto box=qobject_cast<QMessageBox*>(widget)) if(auto cancel=box->button(QMessageBox::Cancel)) { prompted=true; cancel->click(); } }); dismiss.start(0);
             point=tabs->tabRect(0).center(); QMouseEvent dirtyDown(QEvent::MouseButtonPress,point,tabs->mapToGlobal(point),Qt::MiddleButton,Qt::MiddleButton,Qt::NoModifier); QApplication::sendEvent(tabs,&dirtyDown);
             QMouseEvent dirtyUp(QEvent::MouseButtonRelease,point,tabs->mapToGlobal(point),Qt::MiddleButton,Qt::NoButton,Qt::NoModifier); QApplication::sendEvent(tabs,&dirtyUp); dismiss.stop();
-            require(prompted && tabs->count()==2 && canvas->pdf.dirty(),"Cancel retains unsaved tab after middle close");
+            require(prompted && tabs->count()==2 && tabs->currentIndex()==1 && !canvas->pdf.dirty(),"Cancel retains unsaved tab without activating it");
+            prompted=false;
+            QObject::disconnect(&dismiss,nullptr,nullptr,nullptr);
+            QObject::connect(&dismiss,&QTimer::timeout,[&]{
+                if(auto box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                    if(auto discard=box->button(QMessageBox::Discard)) { prompted=true; discard->click(); }
+            });
+            dismiss.start(0);
+            QApplication::sendEvent(tabs,&dirtyDown); QApplication::sendEvent(tabs,&dirtyUp);
+            dismiss.stop();
+            require(prompted && tabs->count()==1 && tabs->currentIndex()==0 && tabs->tabText(0)=="ui.pdf" && !canvas->pdf.dirty(),
+                    "closing inactive tab retains the visible document");
         }
         {
             PdfDocument fixture; require(fixture.createSample(2,"Neutral markup example"),"underline UI fixture"); QString path=directory.path()+"/underline-ui.pdf"; require(fixture.saveCopy(path),"save underline UI fixture");

@@ -81,7 +81,7 @@ public:
     ~PdfDocument();
     PdfDocument(const PdfDocument&) = delete;
     PdfDocument& operator=(const PdfDocument&) = delete;
-    bool open(const QString& path, const QByteArray& password = {});
+    bool open(const QString& path, const QByteArray& password = {}, bool* passwordRequired = nullptr);
     void closeDocument();
     void swap(PdfDocument& other);
     bool createSample(int pages=1,const QString& sampleText={});

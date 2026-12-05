@@ -51,8 +51,8 @@ void Window::refreshDocumentDragFeedback() {
         for(const auto& document:documents) if(document->id==dragDocumentId) { title=QFileInfo(document->path).fileName(); break; }
         if(title.isEmpty()) { clearDocumentDragFeedback(); return; }
     }
-    auto mode=dragWholeWindow ? DocumentDragPreview::Move : DocumentDragPreview::Separate;
-    QString instruction=dragWholeWindow ? ocrLabel("Arrastrando ventana","Moving window") : ocrLabel("Soltar para abrir otra ventana","Release to open a new window");
+    auto mode=DocumentDragPreview::Separate;
+    QString instruction=ocrLabel("Soltar para abrir otra ventana","Release to open a new window");
     quintptr destination=0;
 #ifdef Q_OS_WIN
     if(QApplication::platformName()=="windows") {
@@ -75,6 +75,10 @@ void Window::refreshDocumentDragFeedback() {
     if(dragPreviewTarget && dragPreviewTarget!=destination) DocumentTransfer::clearPreview(reinterpret_cast<HWND>(dragPreviewTarget));
 #endif
     dragPreviewTarget=destination;
+    if(dragWholeWindow) {
+        if(dragPreview) dragPreview->hide();
+        return;
+    }
     if(!dragPreview) dragPreview=new DocumentDragPreview(this);
     static_cast<DocumentDragPreview*>(dragPreview.data())->present(title,instruction,mode,view->darkMode,QCursor::pos());
 }

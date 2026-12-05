@@ -90,7 +90,7 @@ int main(int argc,char** argv) {
   welcome=window.findChild<QDialog*>("welcomeDialog");
   require(welcome && welcome->isVisible(),"Help reopens welcome after onboarding");
   welcome->accept();QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
-  auto action=window.findChild<QAction*>("workbenchAction");require(action && !action->menu() && action->text()=="Workbench","direct Workbench action");
+  auto action=window.findChild<QAction*>("workbenchAction");require(action && !action->menu() && action->text()==(currentUiLanguage()=="es" ? "&Workbench" : "Workbench"),"direct Workbench action");
   bool opened=false;QTimer::singleShot(0,[&]{auto dialog=window.findChild<QDialog*>("workbenchDialog");opened=dialog && dialog->windowTitle()=="Workbench";if(dialog)dialog->reject();});
 #ifdef Q_OS_WIN
   if(QApplication::platformName()=="windows"){

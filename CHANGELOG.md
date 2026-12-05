@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.3 — December 5, 2026
+
+- Improvement on UI elements and pop-up visuals.
+- Dark-mode menu rows are now 22 pixels high and tool bar menu was shortened in height.
+- Reduced startup time and repeated layout work when opening PDFs.
+- Fixed unnecessary password prompts and handling of oversized text annotations.
+
 ## 0.4.2 — November 23, 2026
 
 - Highlight and underline improvements on chopped/broken lines markup.

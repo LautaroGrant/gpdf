@@ -45,6 +45,11 @@ public:
         fileDropHint->setAttribute(Qt::WA_TransparentForMouseEvents);
         fileDropHint->setStyleSheet("QLabel#fileDropHint { background: #e8f2ff; color: #173b66; border: 2px solid #4a83c5; border-radius: 10px; padding: 12px 20px; font-weight: bold; }");
         fileDropHint->hide();
+        fileDropOutline=new QFrame(this);
+        fileDropOutline->setObjectName("fileDropOutline");
+        fileDropOutline->setAttribute(Qt::WA_TransparentForMouseEvents);
+        fileDropOutline->setStyleSheet("QFrame#fileDropOutline { background: rgba(59,130,246,20); border: 2px solid #3b82f6; border-radius: 4px; }");
+        fileDropOutline->hide();
         annotations = new QListWidget; annotations->setObjectName("annotationList");
         annotations->setMinimumWidth(220); annotations->setWordWrap(true);
         annotations->setItemDelegate(new SearchResultDelegate(annotations,Qt::UserRole+2));
@@ -117,7 +122,7 @@ public:
         searchPanel->hide();
         setCentralWidget(splitter);
         documentToolbar=addToolBar(gpdfTr("Documentos")); documentToolbar->setObjectName("documentToolbar"); documentToolbar->setMovable(false); documentToolbar->setFloatable(false); documentToolbar->setContextMenuPolicy(Qt::PreventContextMenu);
-        documentTabs=new DocumentTabBar; documentTabs->setObjectName("documentTabs"); documentTabs->setTabsClosable(true); documentTabs->setMovable(true); documentTabs->setElideMode(Qt::ElideRight); documentTabs->setUsesScrollButtons(true); documentTabs->setExpanding(false); documentTabs->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
+        documentTabs=new DocumentTabBar; documentTabs->setObjectName("documentTabs"); documentTabs->setMovable(true); documentTabs->setElideMode(Qt::ElideRight); documentTabs->setUsesScrollButtons(true); documentTabs->setExpanding(false); documentTabs->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
         documentTabs->setStyleSheet("QTabBar::tab { padding: 2px 8px; }");
         static_cast<DocumentTabBar*>(documentTabs)->detachRequested=[this](int index,QPoint position){ dropDocumentTab(index,position); };
         static_cast<DocumentTabBar*>(documentTabs)->dragMoved=[this](int index,QPoint,bool outside){ if(outside) updateDocumentDragFeedback(index,false); else clearDocumentDragFeedback(); };
@@ -125,13 +130,18 @@ public:
         documentToolbar->addWidget(documentTabs); documentToolbar->hide(); addToolBarBreak();
         connect(documentTabs,&QTabBar::tabMoved,this,[this](int from,int to){ moveDocument(from,to); });
         connect(documentTabs,&QTabBar::currentChanged,[this](int index){ if(!changingTabs && index>=0) switchDocument(index); });
-        connect(documentTabs,&QTabBar::tabCloseRequested,[this](int index){ if(switchDocument(index)) closeDocument(); });
-        mainToolbar=addToolBar(gpdfTr("Herramientas")); auto toolbar=mainToolbar; toolbar->setObjectName("mainToolbar"); toolbar->setMovable(false);
+        connect(documentTabs,&QTabBar::tabCloseRequested,this,[this](int index){
+            if(index==activeDocument) closeDocument();
+            else closeInactiveDocument(index);
+        });
+        auto toolbar=new ReaderToolBar(gpdfTr("Herramientas"),this);
+        mainToolbar=toolbar; toolbar->setObjectName("mainToolbar"); toolbar->setMovable(false);
+        addToolBar(Qt::TopToolBarArea,toolbar);
         toolbar->setContextMenuPolicy(Qt::PreventContextMenu);
         auto host=new QWidget; host->setObjectName("toolbarHost");
-        host->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-        auto toolbarLayout=new QGridLayout(host); toolbarLayout->setContentsMargins(0,0,0,0); toolbarLayout->setSpacing(4);
-        auto left=new QWidget; left->setObjectName("toolbarLeft"); auto leftLayout=new QHBoxLayout(left); leftLayout->setContentsMargins(0,0,0,0);
+        host->setSizePolicy(QSizePolicy::MinimumExpanding,QSizePolicy::Preferred);
+        auto toolbarLayout=new ReaderToolbarLayout(host); toolbarLayout->setContentsMargins(0,0,0,0); toolbarLayout->setSpacing(4);
+        auto left=new QWidget; left->setObjectName("toolbarLeft");
         auto bar=new QToolBar; bar->setObjectName("centerTools"); bar->setMovable(false);
         toolbarLayout->addWidget(left,0,0); toolbarLayout->addWidget(bar,0,1,Qt::AlignCenter); toolbarLayout->setColumnStretch(1,1);
         auto right=new QWidget; right->setObjectName("toolbarRight"); auto rightLayout=new QHBoxLayout(right); rightLayout->setContentsMargins(0,0,0,0);
@@ -193,14 +203,26 @@ public:
         auto rotateButton=qobject_cast<QToolButton*>(bar->widgetForAction(rotate));
         rotateButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
         rotateButton->setAccessibleName(rotate->text());
-        bar->addSeparator();
+        ocrOfferSeparator=bar->addSeparator();
+        ocrOfferAction=action("OCR",[this]{ beginDocumentOcr(); });
+        ocrOfferAction->setObjectName("ocrOfferAction");
+        ocrOfferAction->setToolTip(ocrLabel("Este PDF parece contener páginas escaneadas. Aplicar OCR permitirá buscar y seleccionar su texto.","This PDF appears to contain scanned pages. Apply OCR to search and select their text."));
+        auto ocrButton=qobject_cast<QToolButton*>(bar->widgetForAction(ocrOfferAction));
+        ocrButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        ocrButton->setAccessibleName(ocrLabel("Aplicar OCR","Apply OCR"));
+        ocrOfferAction->setVisible(false);
+        ocrOfferSeparator->setVisible(false);
         searchAction=new QAction(gpdfTr("Búsqueda"),this); addAction(searchAction);
         searchAction->setObjectName("searchAction"); searchAction->setCheckable(true);
         searchAction->setIcon(QIcon(new GpdfToolIcon(8)));
         auto searchToggle=new QToolButton; searchToggle->setDefaultAction(searchAction);
+        searchToggle->setObjectName("searchToggle");
         searchToggle->setToolButtonStyle(Qt::ToolButtonIconOnly); searchToggle->setIconSize(QSize(24,24)); searchToggle->setAccessibleName(searchAction->text());
+        auto searchSeparator=separator("searchToolsSeparator");
+        auto leftLayout=new ReaderToolbarLeftLayout(left,toolbar,searchToggle,searchSeparator);
+        leftLayout->setContentsMargins(0,0,0,0);
         leftLayout->addWidget(searchToggle,0,Qt::AlignLeft);
-        leftLayout->addWidget(separator("searchToolsSeparator"));
+        leftLayout->addWidget(searchSeparator);
         searchAction->setToolTip(gpdfTr("Buscar texto"));
         auto focusSearch=new QAction(this); focusSearch->setObjectName("focusSearch");
         focusSearch->setShortcut(QKeySequence("Ctrl+B")); addAction(focusSearch);
@@ -293,29 +315,33 @@ public:
         view->changed=[this]{ refresh(view->tool==PageView::Eraser ? -1 : pdf.annotationCount()-1); }; view->report=[this](QString message){ error(message); };
         selectAnnotation(-1);
         createFileActions(); createEditActions(); createViewActions(); createReadingActions(); createGoActions();
-        workbenchAction=new QAction(QStringLiteral("Workbench"),this);workbenchAction->setObjectName("workbenchAction");workbenchAction->setShortcut(QKeySequence("Ctrl+Shift+W"));addAction(workbenchAction);
+        workbenchAction=new QAction(currentUiLanguage()=="es" ? QStringLiteral("&Workbench") : QStringLiteral("Workbench"),this);workbenchAction->setObjectName("workbenchAction");workbenchAction->setShortcut(QKeySequence("Ctrl+Shift+W"));addAction(workbenchAction);
         connect(workbenchAction,&QAction::triggered,this,[this]{ openWorkbench(); });
         createShortcutActions(); createHelpActions();
         professionalPageTimeout.setSingleShot(true);
         professionalPageTimeout.setInterval(750);
         connect(&professionalPageTimeout,&QTimer::timeout,this,[this]{ updateProfessionalPageIndicator(); });
+        professionalExitTimeout.setSingleShot(true);
+        professionalExitTimeout.setTimerType(Qt::PreciseTimer);
+        professionalExitTimeout.setInterval(2000);
+        connect(&professionalExitTimeout,&QTimer::timeout,this,[this]{ clearProfessionalExitHint(); });
         updateToolTips(); installFileMenu();
         autoScrollTimer=new QTimer(this); autoScrollTimer->setObjectName("autoScrollTimer"); autoScrollTimer->setInterval(16);
         connect(autoScrollTimer,&QTimer::timeout,this,[this]{
-            int distance=QCursor::pos().y()-autoScrollOrigin.y();
-            updateAutoScrollCursor(distance);
-            double beyond=std::max(0,std::abs(distance)-12);
+            const QPoint offset=QCursor::pos()-autoScrollOrigin;
+            updateAutoScrollCursor(offset);
+            int distance=offset.y();
+            double beyond=std::max(0,std::abs(distance)-autoScrollDeadZone);
             int speed=int(std::min(1200.0,beyond*beyond/600.0))*(distance<0 ? -1 : 1);
             auto bar=scroll->verticalScrollBar(); bar->setValue(bar->value()+speed);
-            int horizontal=QCursor::pos().x()-autoScrollOrigin.x();
-            double sideways=std::max(0,std::abs(horizontal)-12);
+            int horizontal=offset.x();
+            double sideways=std::max(0,std::abs(horizontal)-autoScrollDeadZone);
             int horizontalSpeed=int(std::min(1200.0,sideways*sideways/600.0))*(horizontal<0 ? -1 : 1);
             auto horizontalBar=scroll->horizontalScrollBar(); horizontalBar->setValue(horizontalBar->value()+horizontalSpeed);
         });
         qApp->installEventFilter(this);
         checkpointTimer=new QTimer(this); checkpointTimer->setObjectName("checkpointTimer"); checkpointTimer->setSingleShot(true); checkpointTimer->setInterval(1500); connect(checkpointTimer,&QTimer::timeout,this,[this]{ saveSession(); });
         auto periodic=new QTimer(this); periodic->setInterval(15000); connect(periodic,&QTimer::timeout,this,[this]{ if(!documents.empty()) saveSession(); }); periodic->start();
-        ocrService=new OcrService(this);
         auto ocrTimer=new QTimer(this); ocrTimer->setObjectName("ocrTimer"); ocrTimer->setInterval(25);
         connect(ocrTimer,&QTimer::timeout,this,[this]{ processDocumentOcr(); }); ocrTimer->start();
         view->refresh();
@@ -325,6 +351,8 @@ public:
         advertiseDocumentTransfer();
     }
     ~Window() override {
+        QObject::disconnect(qApp,nullptr,this,nullptr);
+        QObject::disconnect(QApplication::clipboard(),nullptr,this,nullptr);
         clearDocumentDragFeedback();
         delete ocrService; ocrService=nullptr;
         stopAutoScroll();
@@ -336,6 +364,7 @@ public:
             SetMenu(reinterpret_cast<HWND>(winId()),nullptr);
             DestroyMenu(nativeMenu);
         }
+
 #endif
     }
     void openDocument(const QString& path) { openPath(path); }
@@ -509,26 +538,30 @@ protected:
         updateFileDropHint(event);
     }
     void updateFileDropHint(QDropEvent* event) {
-        if(!droppedPdfPaths(event->mimeData()).isEmpty() && event->possibleActions().testFlag(Qt::CopyAction)) {
-            event->setDropAction(Qt::CopyAction); event->accept();
+        const auto action=fileDropAction(event);
+        if(action!=Qt::IgnoreAction && !droppedPdfPaths(event->mimeData()).isEmpty()) {
+            event->setDropAction(action); event->accept();
             fileDropHint->setText(event->modifiers().testFlag(Qt::ControlModifier)
                 ? workbenchTr("Soltar para añadir PDFs al Workbench","Drop to add PDFs to Workbench")
                 : workbenchTr("Soltar para abrir PDFs · Ctrl: abrir en Workbench","Drop to open PDFs · Ctrl: open in Workbench"));
             fileDropHint->adjustSize();
             positionFileDropHint();
+            fileDropOutline->raise();
+            fileDropOutline->show();
             fileDropHint->raise();
             fileDropHint->show();
-        } else { fileDropHint->hide(); event->ignore(); }
+        } else { clearFileDropHint(); event->ignore(); }
     }
     void dragLeaveEvent(QDragLeaveEvent* event) override {
-        fileDropHint->hide();
+        clearFileDropHint();
         event->accept();
     }
     void dropEvent(QDropEvent* event) override {
-        fileDropHint->hide();
+        clearFileDropHint();
         const auto paths=droppedPdfPaths(event->mimeData());
-        if(paths.isEmpty() || !event->possibleActions().testFlag(Qt::CopyAction)) { event->ignore(); return; }
-        event->setDropAction(Qt::CopyAction); event->accept();
+        const auto action=fileDropAction(event);
+        if(paths.isEmpty() || action==Qt::IgnoreAction) { event->ignore(); return; }
+        event->setDropAction(action); event->accept();
         const bool workbench=event->modifiers().testFlag(Qt::ControlModifier);
         QTimer::singleShot(0,this,[this,paths,workbench]{ if(workbench)openWorkbench(paths);else openExternalDocuments(paths); });
     }
@@ -540,7 +573,10 @@ protected:
     void changeEvent(QEvent* event) override {
         QMainWindow::changeEvent(event);
         if(event->type()==QEvent::WindowStateChange) {
-            if(!isMinimized()) lastVisibleState=windowState() & (Qt::WindowMaximized|Qt::WindowFullScreen);
+            if(!isMinimized()) {
+                lastVisibleState=windowState() & (Qt::WindowMaximized|Qt::WindowFullScreen);
+                updateToolbarLayout();
+            }
             else {
                 auto old=static_cast<QWindowStateChangeEvent*>(event)->oldState();
                 if(!old.testFlag(Qt::WindowMinimized)) lastVisibleState=old & (Qt::WindowMaximized|Qt::WindowFullScreen);
@@ -601,15 +637,38 @@ protected:
             UINT id=LOWORD(msg->wParam);
             for(auto list:{goActions,shortcutMenuActions,helpActions}) for(auto action:list) if(action->property("nativeCommand").toUInt()==id && action->isEnabled()) { action->trigger(); *result=0; return true; }
         }
-        if(nativeMenu && msg->message==WM_INITMENUPOPUP) { updateEditActions(); updateGoActions(); syncViewActions(); }
+        if(nativeMenu && msg->message==WM_INITMENUPOPUP) {
+            auto popup=reinterpret_cast<HMENU>(msg->wParam);
+            if(!recentFiles.isEmpty() && GetMenuItemID(popup,0)==recentActions.first()->property("nativeCommand").toUInt()) {
+                refreshRecentAvailability();
+                updateFileActions();
+            }
+            updateEditActions(); updateGoActions(); syncViewActions(); }
         return QMainWindow::nativeEvent(type,message,result);
     }
 #endif
     bool eventFilter(QObject* object,QEvent* event) override {
         if(object==this && (event->type()==QEvent::WindowDeactivate || event->type()==QEvent::Hide)) {
             professionalPageTimeout.stop();
+            clearProfessionalExitHint();
             professionalControlHeld=professionalSpaceHeld=false; updateProfessionalPageIndicator();
         }
+        if(auto widget=qobject_cast<QWidget*>(object); widget && widget!=this && widget->window()==this) {
+            const auto type=event->type();
+            if(type==QEvent::DragEnter || type==QEvent::DragMove || type==QEvent::Drop) {
+                auto drop=static_cast<QDropEvent*>(event);
+                if(!droppedPdfPaths(drop->mimeData()).isEmpty()) {
+                    if(type==QEvent::Drop) dropEvent(drop);
+                    else updateFileDropHint(drop);
+                    return true;
+                }
+            } else if(type==QEvent::DragLeave && fileDropHint->isVisible()) {
+                dragLeaveEvent(static_cast<QDragLeaveEvent*>(event));
+            }
+        }
+        if(professionalExitTimeout.isActive() &&
+           (event->type()==QEvent::MouseButtonPress || event->type()==QEvent::Wheel ||
+            (event->type()==QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key()!=Qt::Key_Escape))) clearProfessionalExitHint();
         if(professionalMode && (event->type()==QEvent::KeyPress || event->type()==QEvent::KeyRelease || event->type()==QEvent::ShortcutOverride)) {
             auto widget=qobject_cast<QWidget*>(object); auto key=static_cast<QKeyEvent*>(event);
             if(widget && widget->window()==this && (key->key()==Qt::Key_Control || key->key()==Qt::Key_Space)) {
@@ -684,7 +743,7 @@ protected:
             autoScrollOrigin=static_cast<QMouseEvent*>(event)->globalPosition().toPoint();
             autoScrollDirection=NativeScrollCursor::Neutral;
             QApplication::setOverrideCursor(NativeScrollCursor::cursor(autoScrollDirection));
-            autoScrollTimer->start(); updateAutoScrollCursor(0); return true;
+            autoScrollTimer->start(); updateAutoScrollCursor({}); return true;
         }
         if(!pdf.loaded() && (object==view || object==scroll->viewport()) && event->type()==QEvent::MouseButtonPress) {
             auto mouse=static_cast<QMouseEvent*>(event);
@@ -728,7 +787,14 @@ protected:
                         searchEnter(key->key()==Qt::Key_Up || key->modifiers()==Qt::ShiftModifier ? -1 : 1);
                     return true;
                 }
-                const bool inlineActive=view->findChild<QWidget*>("inlineTextEditor")!=nullptr;
+                const bool inlineActive=view->textEditing();
+                const bool canCancel=inlineActive || autoScrollTimer->isActive() || view->annotationDragging() || view->commentVisible();
+                if(professionalMode && pdf.loaded() && !editing && !canCancel
+                   && key->key()==Qt::Key_Escape && key->modifiers()==Qt::NoModifier) {
+                    key->accept();
+                    if(event->type()==QEvent::KeyPress && !key->isAutoRepeat()) requestProfessionalExit();
+                    return true;
+                }
                 // Reserve typing and editor navigation before Qt's QAction shortcut dispatch.
                 // Enter/Escape retain their contextual search and annotation behavior.
                 if(editing && !(key->modifiers() & (Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier))
@@ -743,7 +809,7 @@ protected:
                     if(!action->isEnabled()) continue;
                     QString name=action->objectName();
                     if(name=="confirmTextAction" && (!inlineActive || searchFocused)) continue;
-                    if(name=="cancelContextAction" && !inlineActive && !autoScrollTimer->isActive() && !view->annotationDragging() && !view->commentVisible() && !isFullScreen() && !professionalMode) continue;
+                    if(name=="cancelContextAction" && !canCancel && !isFullScreen()) continue;
                     if(name=="searchEnterAction" && !searchFocused) continue;
                     for(const auto& shortcut:action->shortcuts()) if(!shortcut.isEmpty() && shortcut==pressed) {
                         if(event->type()==QEvent::ShortcutOverride) key->accept(); else action->trigger();
@@ -769,6 +835,8 @@ protected:
             view->setViewportSize(scroll->viewport()->size());
             updatingView=previous; syncViewActions();
             updateProfessionalPageIndicator();
+            if(professionalExitHint && !professionalExitHint->isHidden()) positionProfessionalExitHint();
+            if(fileDropHint->isVisible()) positionFileDropHint();
         }
         return QMainWindow::eventFilter(object,event);
     }
@@ -827,6 +895,52 @@ private:
     QGraphicsOpacityEffect* professionalPageOpacity=nullptr;
     QPropertyAnimation* professionalPageFade=nullptr;
     QTimer professionalPageTimeout;
+    QTimer professionalExitTimeout;
+    QLabel* professionalExitHint=nullptr;
+    QGraphicsOpacityEffect* professionalExitOpacity=nullptr;
+    QPropertyAnimation* professionalExitFade=nullptr;
+    static constexpr auto professionalHintStyle="QLabel { color: white; background: rgba(28, 34, 44, 210); border-radius: 6px; padding: 6px 10px; font-size: 12px; }";
+    void clearProfessionalExitHint() {
+        professionalExitTimeout.stop();
+        if(professionalExitHint && !professionalExitHint->isHidden()) fadeProfessionalExitHint(0.0);
+    }
+    void fadeProfessionalExitHint(qreal opacity) {
+        if(professionalExitFade->state()==QAbstractAnimation::Running && professionalExitFade->endValue().toReal()==opacity) return;
+        professionalExitFade->stop();
+        professionalExitFade->setStartValue(professionalExitOpacity->opacity());
+        professionalExitFade->setEndValue(opacity);
+        professionalExitFade->start();
+    }
+    void positionProfessionalExitHint() {
+        constexpr int margin=14;
+        const int width=std::max(1,scroll->viewport()->width()-2*margin);
+        const int hintWidth=std::min(width,professionalExitHint->sizeHint().width());
+        const int hintHeight=std::max(professionalExitHint->minimumSizeHint().height(),professionalExitHint->heightForWidth(hintWidth));
+        professionalExitHint->setGeometry(margin,std::max(0,scroll->viewport()->height()-hintHeight-margin),hintWidth,hintHeight);
+    }
+    void requestProfessionalExit() {
+        if(professionalExitTimeout.isActive()) { setProfessionalMode(false); return; }
+        if(!professionalExitHint) {
+            professionalExitHint=new QLabel(ocrLabel("Presionar Escape nuevamente para salir del modo profesional","Press Escape again to exit professional mode"),scroll->viewport());
+            professionalExitHint->setObjectName("professionalExitHint");
+            professionalExitHint->setAttribute(Qt::WA_TransparentForMouseEvents);
+            professionalExitHint->setWordWrap(true);
+            professionalExitHint->setStyleSheet(professionalHintStyle);
+            professionalExitOpacity=new QGraphicsOpacityEffect(professionalExitHint);
+            professionalExitOpacity->setOpacity(0);
+            professionalExitHint->setGraphicsEffect(professionalExitOpacity);
+            professionalExitFade=new QPropertyAnimation(professionalExitOpacity,"opacity",professionalExitHint);
+            professionalExitFade->setDuration(200);
+            connect(professionalExitFade,&QPropertyAnimation::finished,this,[this]{
+                if(professionalExitOpacity->opacity()==0) professionalExitHint->hide();
+            });
+        }
+        positionProfessionalExitHint();
+        professionalExitHint->raise();
+        professionalExitHint->show();
+        fadeProfessionalExitHint(1.0);
+        professionalExitTimeout.start();
+    }
     QString professionalLastDocument;
     int professionalLastPage=-1;
     void updateProfessionalPageNavigation() {
@@ -857,7 +971,7 @@ private:
             professionalPageIndicator->setObjectName("professionalPageIndicator");
             professionalPageIndicator->setAttribute(Qt::WA_TransparentForMouseEvents);
             professionalPageIndicator->setFocusPolicy(Qt::NoFocus);
-            professionalPageIndicator->setStyleSheet("QLabel { color: white; background: rgba(28, 34, 44, 210); border-radius: 6px; padding: 6px 10px; font-size: 12px; }");
+            professionalPageIndicator->setStyleSheet(professionalHintStyle);
             professionalPageOpacity=new QGraphicsOpacityEffect(professionalPageIndicator);
             professionalPageIndicator->setGraphicsEffect(professionalPageOpacity);
             professionalPageFade=new QPropertyAnimation(professionalPageOpacity,"opacity",professionalPageIndicator);
@@ -877,6 +991,7 @@ private:
     void setProfessionalMode(bool enabled) {
         if(professionalMode==enabled) return;
         professionalMode=enabled;
+        clearProfessionalExitHint();
         QSettings settings(QSettings::IniFormat,QSettings::UserScope,AppIdentity::settingsOrganization,AppIdentity::settingsApplication);
         settings.setValue("reading/professionalMode",enabled);
         professionalPageTimeout.stop();
@@ -929,21 +1044,20 @@ private:
 #endif
     }
     void updateToolbarLayout() {
+        if(isMinimized()) return;
         auto host=findChild<QWidget*>("toolbarHost"); if(!host) return;
-        auto layout=qobject_cast<QGridLayout*>(host->layout());
         auto left=findChild<QWidget*>("toolbarLeft"),right=findChild<QWidget*>("toolbarRight"); auto center=findChild<QToolBar*>("centerTools");
-        if(!layout || !left || !right || !center) return;
-        int edge=left->layout()->sizeHint().width()+8;
-        bool compact=width()<2*edge+center->sizeHint().width()+40;
-        if(host->property("compact").isValid() && host->property("compact").toBool()==compact && left->width()==edge && center->minimumWidth()==center->sizeHint().width()) return;
-        host->setProperty("compact",compact);
-        layout->removeWidget(left); layout->removeWidget(right); layout->removeWidget(center);
-        left->setFixedWidth(edge); right->setFixedWidth(compact ? right->layout()->sizeHint().width()+8 : edge);
-        layout->addWidget(left,0,0); layout->addWidget(right,0,2);
-        if(compact) layout->addWidget(center,1,0,1,3,Qt::AlignCenter);
-        else layout->addWidget(center,0,1,Qt::AlignCenter);
+        if(!left || !right || !center) return;
+        left->setFixedWidth(left->layout()->sizeHint().width()+8);
+        right->setFixedWidth(right->layout()->sizeHint().width()+8);
         center->setMinimumWidth(center->sizeHint().width());
-        layout->invalidate();
+        QStyleOptionToolBar option;
+        option.initFrom(mainToolbar);
+        const auto* style=mainToolbar->style();
+        const int margin=style->pixelMetric(QStyle::PM_ToolBarItemMargin,&option,mainToolbar)
+                       + style->pixelMetric(QStyle::PM_ToolBarFrameWidth,&option,mainToolbar);
+        const int verticalMargin=std::max(0,margin-2);
+        mainToolbar->layout()->setContentsMargins(margin,verticalMargin,margin,verticalMargin);
     }
     QList<QAction*> fileActions;
     QList<QAction*> editActions;
@@ -973,16 +1087,16 @@ private:
         QJsonObject state={{"page",pdf.pageIndex()},{"mode",int(view->mode)},{"fit",int(view->fit)},{"scale",view->scale},{"rotation",view->rotation},{"vertical",scroll->verticalScrollBar()->value()},{"horizontal",scroll->horizontalScrollBar()->value()},{"marks",doc.personalMarks}};
         settings.setValue(readingKey(source),QJsonDocument(state).toJson(QJsonDocument::Compact));
     }
-    void restoreReading() {
-        if(restoringSession || activeDocument<0) return;
+    bool restoreReading() {
+        if(restoringSession || activeDocument<0) return false;
         QSettings settings(QSettings::IniFormat,QSettings::UserScope,AppIdentity::settingsOrganization,AppIdentity::settingsApplication); auto state=QJsonDocument::fromJson(settings.value(readingKey(source)).toByteArray()).object();
-        if(state.isEmpty()) return;
+        if(state.isEmpty()) return false;
         bool previous=updatingView; updatingView=true;
         documents[activeDocument]->personalMarks=state["marks"].toArray();
         pdf.setPage(std::clamp(state["page"].toInt(),0,std::max(0,pdf.pageCount()-1)));
         view->mode=PageView::Mode(std::clamp(state["mode"].toInt(),0,2)); view->fit=PageView::Fit(std::clamp(state["fit"].toInt(),0,3)); view->scale=std::clamp(state["scale"].toDouble(1.25),minZoom,maxZoom); view->rotation=std::clamp(state["rotation"].toInt(),0,3);
         { QSignalBlocker blocker(viewMode); viewMode->setCurrentIndex(int(view->mode)); } refresh();
-        scroll->verticalScrollBar()->setValue(state["vertical"].toInt()); scroll->horizontalScrollBar()->setValue(state["horizontal"].toInt()); updatingView=previous;
+        scroll->verticalScrollBar()->setValue(state["vertical"].toInt()); scroll->horizontalScrollBar()->setValue(state["horizontal"].toInt()); updatingView=previous; return true;
     }
     void refreshPersonalBookmarks() {
         if(!personalBookmarks) return;
@@ -1007,7 +1121,7 @@ private:
     QList<QAction*> recentActions;
     QAction* noRecentFiles=nullptr;
     QStringList recentFiles;
-    QToolBar* mainToolbar=nullptr;
+    ReaderToolBar* mainToolbar=nullptr;
     bool pendingSearchNext=false;
     int searchDirection=1;
     int lastSearchRow=-1;
@@ -1030,7 +1144,7 @@ public:
     void startUpdateChecks() { updates->startAutomaticCheck(); }
 private:
     void createHelpActions() {
-        helpMenu=new QMenu(gpdfTr("&Ayuda"),this); helpMenu->setObjectName("helpMenu");
+        helpMenu=new QMenu(currentUiLanguage()=="es" ? QStringLiteral("A&yuda") : gpdfTr("&Ayuda"),this); helpMenu->setObjectName("helpMenu");
         updates=new UpdateManager(this);
         auto checkUpdates=helpMenu->addAction(gpdfTr("Buscar actualizaciones…"));
         checkUpdates->setObjectName("checkUpdatesAction"); helpActions.append(checkUpdates);
@@ -1084,6 +1198,7 @@ private:
         };
         action(fileMenu,gpdfTr("Abrir"),"openFileAction",[this]{ open(); },QKeySequence::Open);
         recentMenu=fileMenu->addMenu(gpdfTr("Abrir reciente"));
+        connect(recentMenu,&QMenu::aboutToShow,this,[this]{ refreshRecentAvailability(); });
         noRecentFiles=recentMenu->addAction(gpdfTr("No hay archivos recientes")); noRecentFiles->setEnabled(false);
         for(int i=0;i<10;++i) recentActions.append(action(recentMenu,QString(),QString("recentFile%1").arg(i),[this,i]{ if(i<recentFiles.size()) openPath(recentFiles[i]); }));
         fileMenu->addSeparator();
@@ -1113,12 +1228,16 @@ private:
             auto item=recentActions[i]; item->setVisible(i<recentFiles.size());
             if(i<recentFiles.size()) {
                 auto path=recentFiles[i]; item->setText(QString("%1  %2").arg(i+1).arg(QFileInfo(path).fileName().replace("&","&&")));
-                item->setToolTip(path); item->setEnabled(QFileInfo::exists(path));
+                item->setToolTip(path); item->setEnabled(true);
             }
         }
     }
+    void refreshRecentAvailability() {
+        for(int i=0;i<recentFiles.size();++i) recentActions[i]->setEnabled(QFileInfo::exists(recentFiles[i]));
+    }
     void rememberFile(const QString& path) {
         QString absolute=QFileInfo(path).absoluteFilePath();
+        if(!recentFiles.isEmpty() && recentFiles.first()==absolute && recentActions.first()->isEnabled()) return;
         for(int i=recentFiles.size()-1;i>=0;--i) if(recentFiles[i].compare(absolute,Qt::CaseInsensitive)==0) recentFiles.removeAt(i);
         recentFiles.prepend(absolute); recentFiles=recentFiles.mid(0,10);
         QSettings settings(QSettings::IniFormat,QSettings::UserScope,AppIdentity::settingsOrganization,AppIdentity::settingsApplication); settings.setValue("recentFiles",recentFiles);
@@ -1163,6 +1282,26 @@ private:
             dialog.setOption(QAbstractPrintDialog::PrintPageRange); dialog.setOption(QAbstractPrintDialog::PrintCurrentPage);
             if(dialog.exec()==QDialog::Accepted) paintPrintedDocument(&printer);
         }
+    }
+    void closeInactiveDocument(int index) {
+        if(index<0 || index>=int(documents.size()) || activeDocument<0 || index==activeDocument) return;
+        auto& state=*documents[index];
+        if(state.stored.dirty()) {
+            const auto answer=askSaveChanges();
+            if(answer==QMessageBox::Cancel) return;
+            if(answer==QMessageBox::Save && !state.stored.saveCopy(state.path)) {
+                error(state.stored.error()); return;
+            }
+        }
+        if(ocrRunningDocument==state.id) { ocrService->cancel(); ocrRunningDocument.clear(); }
+        documents.erase(documents.begin()+index);
+        if(index<activeDocument) --activeDocument;
+        {
+            QSignalBlocker blocker(documentTabs);
+            documentTabs->removeTab(index);
+            updateDocumentTabs();
+        }
+        saveSession();
     }
     bool closeDocument(bool transferred=false) {
         if(!pdf.loaded() || (!transferred && !confirmDiscard())) return false;
@@ -1398,11 +1537,11 @@ private:
         auto opacity=new QSpinBox; opacity->setObjectName(pencil ? "penOpacity" : "highlightOpacity"); opacity->setRange(5,100); opacity->setSuffix("%"); opacity->setValue(pencil ? 100 : 80); form->addRow(gpdfTr("Opacidad:"),opacity);
         auto width=new QDoubleSpinBox; width->setObjectName("penWidth"); width->setRange(0.5,12); width->setSingleStep(0.5); width->setSuffix(" pt"); width->setValue(2); if(pencil) form->addRow(gpdfTr("Grosor:"),width); else width->deleteLater();
         auto widgetAction=new QWidgetAction(menu); widgetAction->setDefaultWidget(panel); menu->addAction(widgetAction);
-        auto update=[this,pencil,colors,secondary,opacity,width]{
+        auto update=[this,pencil,colors,secondary,opacity,width](bool persist){
             QColor color=colors->currentData().value<QColor>(); color.setAlpha(int(std::lround(opacity->value()*255.0/100)));
             QSettings settings(QSettings::IniFormat,QSettings::UserScope,AppIdentity::settingsOrganization,AppIdentity::settingsApplication);
-            if(pencil) { view->penColor=color; view->penWidth=width->value(); settings.setValue("drawing/penColor",color); settings.setValue("drawing/penWidth",view->penWidth); }
-            else { view->highlightColor=color; view->secondaryHighlightColor=secondary->currentData().value<QColor>(); view->secondaryHighlightColor.setAlpha(color.alpha()); settings.setValue("drawing/highlightColor",color); settings.setValue("drawing/secondaryHighlightColor",view->secondaryHighlightColor); settings.setValue("drawing/highlightOpacity",opacity->value()); }
+            if(pencil) { view->penColor=color; view->penWidth=width->value(); if(persist) { settings.setValue("drawing/penColor",color); settings.setValue("drawing/penWidth",view->penWidth); } }
+            else { view->highlightColor=color; view->secondaryHighlightColor=secondary->currentData().value<QColor>(); view->secondaryHighlightColor.setAlpha(color.alpha()); if(persist) { settings.setValue("drawing/highlightColor",color); settings.setValue("drawing/secondaryHighlightColor",view->secondaryHighlightColor); settings.setValue("drawing/highlightOpacity",opacity->value()); } }
             updateDrawingIcons(); view->update();
         };
         QSettings settings(QSettings::IniFormat,QSettings::UserScope,AppIdentity::settingsOrganization,AppIdentity::settingsApplication);
@@ -1416,8 +1555,9 @@ private:
         opacity->setValue(pencil ? int(std::lround(saved.alphaF()*100)) : settings.value("drawing/highlightOpacity",80).toInt());
         if(pencil) width->setValue(settings.value("drawing/penWidth",2).toDouble());
         else { QColor savedSecondary=settings.value("drawing/secondaryHighlightColor",view->secondaryHighlightColor).value<QColor>(); for(int i=0;i<secondary->count();++i) if(secondary->itemData(i).value<QColor>().rgb()==savedSecondary.rgb()) secondary->setCurrentIndex(i); }
-        connect(colors,&QComboBox::currentIndexChanged,this,update); connect(opacity,&QSpinBox::valueChanged,this,update); if(pencil) connect(width,&QDoubleSpinBox::valueChanged,this,update); else connect(secondary,&QComboBox::currentIndexChanged,this,update);
-        update();
+        auto changed=[update]{ update(true); };
+        connect(colors,&QComboBox::currentIndexChanged,this,changed); connect(opacity,&QSpinBox::valueChanged,this,changed); if(pencil) connect(width,&QDoubleSpinBox::valueChanged,this,changed); else connect(secondary,&QComboBox::currentIndexChanged,this,changed);
+        update(false);
         return menu;
     }
     void applyDarkMode(bool enabled) {
@@ -1454,6 +1594,7 @@ private:
         // can retain the old application palette while unpolishing child widgets.
         QApplication::setPalette(palette);
         setPalette(palette);
+        mainToolbar->setFlatBottom(enabled);
         setStyleSheet(enabled ?
             "QLabel, QCheckBox, QRadioButton, QGroupBox, QTabBar { color: #e5e7eb; }"
             "QToolBar, QTabWidget::pane, QWidget#personalBookmarksPanel, QDialog { background-color: #252b35; color: #e5e7eb; }"
@@ -1466,6 +1607,8 @@ private:
             "QMenuBar { color: #e5e7eb; background-color: #252b35; }"
             "QMenuBar::item:selected, QMenuBar::item:pressed { background-color: #356fbb; }"
             "QPushButton, QToolButton, QMenu { color: #e5e7eb; background-color: #303846; }"
+            "QMenu, QMenuBar { font-size: 12px; }"
+            "QMenu::item { min-height: 22px; max-height: 22px; padding: 0px 20px; }"
             "QMenu::item:selected { background-color: #356fbb; }"
             "QScrollBar:vertical { background: #20252d; width: 14px; margin: 0; }"
             "QScrollBar:horizontal { background: #20252d; height: 14px; margin: 0; }"
@@ -1520,7 +1663,7 @@ private:
         updateToolbarLayout();
         action(fileMenu,fileActions,gpdfTr("Exportar anotaciones…"),"exportAnnotationsAction",[this]{ if(!view->finishText() || !pdf.loaded()) return; QString selectedFilter; auto path=QFileDialog::getSaveFileName(this,gpdfTr("Exportar anotaciones"),QFileInfo(source).completeBaseName()+"-anotaciones.md",gpdfTr("Markdown (*.md);;Texto (*.txt);;HTML (*.html)"),&selectedFilter); if(!path.isEmpty() && QFileInfo(path).suffix().isEmpty()) path+=selectedFilter.startsWith("HTML") ? ".html" : selectedFilter.startsWith(gpdfTr("Texto")) ? ".txt" : ".md"; if(!path.isEmpty()) exportAnnotationsTo(path); });
         auto exportAction=findChild<QAction*>("exportAnnotationsAction"); fileMenu->removeAction(exportAction); fileMenu->insertAction(findChild<QAction*>("propertiesAction"),exportAction);
-        QSettings settings(QSettings::IniFormat,QSettings::UserScope,AppIdentity::settingsOrganization,AppIdentity::settingsApplication); dark->setChecked(settings.value("reading/darkMode",false).toBool()); applyDarkMode(dark->isChecked());
+        QSettings settings(QSettings::IniFormat,QSettings::UserScope,AppIdentity::settingsOrganization,AppIdentity::settingsApplication); dark->setChecked(settings.value("reading/darkMode",true).toBool()); applyDarkMode(dark->isChecked());
     }
     void updateDrawingIcons() {
         for(const auto& entry:QList<QPair<QString,QPair<int,QColor>>>{{"editTool3",{3,view->penColor}},{"highlightAction",{4,view->highlightColor}},{"secondaryHighlightAction",{4,view->secondaryHighlightColor}},{"underlineAction",{5,view->underlineColor}}})
@@ -1539,8 +1682,9 @@ private:
         width->setValue(settings.value("drawing/underlineWidth",1.5).toDouble());
         form->addRow(gpdfTr("Color:"),colors); form->addRow(gpdfTr("Grosor:"),width);
         auto widgetAction=new QWidgetAction(menu); widgetAction->setDefaultWidget(panel); menu->addAction(widgetAction);
-        auto update=[this,colors,width]{ view->underlineColor=colors->currentData().value<QColor>(); view->underlineWidth=width->value(); QSettings settings(QSettings::IniFormat,QSettings::UserScope,AppIdentity::settingsOrganization,AppIdentity::settingsApplication); settings.setValue("drawing/underlineColor",view->underlineColor); settings.setValue("drawing/underlineWidth",view->underlineWidth); updateDrawingIcons(); };
-        connect(colors,&QComboBox::currentIndexChanged,this,update); connect(width,&QDoubleSpinBox::valueChanged,this,update); update(); return menu;
+        auto update=[this,colors,width](bool persist){ view->underlineColor=colors->currentData().value<QColor>(); view->underlineWidth=width->value(); if(persist) { QSettings settings(QSettings::IniFormat,QSettings::UserScope,AppIdentity::settingsOrganization,AppIdentity::settingsApplication); settings.setValue("drawing/underlineColor",view->underlineColor); settings.setValue("drawing/underlineWidth",view->underlineWidth); } updateDrawingIcons(); };
+        auto changed=[update]{ update(true); };
+        connect(colors,&QComboBox::currentIndexChanged,this,changed); connect(width,&QDoubleSpinBox::valueChanged,this,changed); update(false); return menu;
     }
     void jumpTo(int target) {
         if(!pdf.loaded() || target<0 || target>=pdf.pageCount() || !view->finishText()) return;
@@ -1602,9 +1746,16 @@ private:
         extra(gpdfTr("Documento siguiente"),"nextDocumentAction","Ctrl+Tab",[this]{ if(documents.size()>1) switchDocument((activeDocument+1)%int(documents.size())); });
         extra(gpdfTr("Documento anterior"),"previousDocumentAction","Ctrl+Shift+Tab",[this]{ if(documents.size()>1) switchDocument((activeDocument+int(documents.size())-1)%int(documents.size())); });
         auto confirm=extra(gpdfTr("Confirmar texto (durante edición)"),"confirmTextAction","Return",[this]{ view->finishText(); }); removeAction(confirm);
-        auto cancel=extra(gpdfTr("Cancelar / detener / salir de pantalla completa"),"cancelContextAction","Esc",[this]{ if(view->annotationDragging()) view->cancelAnnotationDrag(); else if(autoScrollTimer->isActive()) stopAutoScroll(); else if(view->commentVisible()) view->hideComment(); else if(view->findChild<QWidget*>("inlineTextEditor")) view->cancelText(); else if(isFullScreen()) { setFullscreen(false); }  }); removeAction(cancel);
+        auto cancel=extra(gpdfTr("Cancelar / detener / salir de pantalla completa"),"cancelContextAction","Esc",[this]{
+            if(view->annotationDragging()) view->cancelAnnotationDrag();
+            else if(autoScrollTimer->isActive()) stopAutoScroll();
+            else if(view->commentVisible()) view->hideComment();
+            else if(view->textEditing()) view->cancelText();
+            else if(isFullScreen()) setFullscreen(false);
+            clearProfessionalExitHint();
+        }); removeAction(cancel);
         auto enter=extra(gpdfTr("Buscar / resultado siguiente (en Búsqueda)"),"searchEnterAction","Return",[this]{ searchEnter(); }); removeAction(enter);
-        auto configure=extra(gpdfTr("&Atajos"),"configureShortcutsAction",{},[this]{ configureShortcuts(); }); shortcutMenuActions.append(configure);
+        auto configure=extra(currentUiLanguage()=="es" ? QStringLiteral("A&tajos") : gpdfTr("&Atajos"),"configureShortcutsAction",{},[this]{ configureShortcuts(); }); shortcutMenuActions.append(configure);
         QSettings settings(QSettings::IniFormat,QSettings::UserScope,AppIdentity::settingsOrganization,AppIdentity::settingsApplication); settings.beginGroup("shortcuts");
         if(!settings.value("iconToolShortcutsMigrated",false).toBool()) {
             const QHash<QString,QString> requested={{"editTool0","F1"},{"editTool1","F2"},{"editTool2","F3"},{"editTool3","F4"},{"highlightAction","Ctrl+S"},{"secondaryHighlightAction","Ctrl+Shift+S"},{"saveFileAction","Ctrl+G"},{"saveAsFileAction","Ctrl+Shift+G"},{"goPage","Ctrl+I"}};
@@ -1804,8 +1955,18 @@ private:
                 if(popup) DestroyMenu(popup);
                 ok=false;
             };
-            append(fileMenu->actions(),fileMenu->title()); append(viewMenu->actions(),viewMenu->title()); append(editActions,gpdfTr("&Editar")); append(goMenu->actions(),goMenu->title()); if(ok) { const auto title=gpdfTr("&Atajos"); ok=AppendMenuW(root,MF_STRING,shortcutsCommandBase,reinterpret_cast<LPCWSTR>(title.utf16())); }
-            if(ok)ok=AppendMenuW(root,MF_STRING,workbenchCommand,L"Workbench");
+            append(fileMenu->actions(),fileMenu->title());
+            append(viewMenu->actions(),viewMenu->title());
+            append(editActions,gpdfTr("&Editar"));
+            append(goMenu->actions(),goMenu->title());
+            if(ok) {
+                const auto title=shortcutMenuActions.first()->text();
+                ok=AppendMenuW(root,MF_STRING,shortcutsCommandBase,reinterpret_cast<LPCWSTR>(title.utf16()));
+            }
+            if(ok) {
+                const auto title=workbenchAction->text();
+                ok=AppendMenuW(root,MF_STRING,workbenchCommand,reinterpret_cast<LPCWSTR>(title.utf16()));
+            }
             append(helpMenu->actions(),helpMenu->title());
             HWND hwnd=reinterpret_cast<HWND>(winId());
             if(ok && SetMenu(hwnd,root)) { auto old=nativeMenu; nativeMenu=root; updateFileActions(); updateEditActions(); syncViewActions(); DrawMenuBar(hwnd); if(old) DestroyMenu(old); return; }
@@ -1825,11 +1986,12 @@ private:
         }
     }
     QTimer* autoScrollTimer=nullptr;
+    static constexpr int autoScrollDeadZone=12;
     QPoint autoScrollOrigin;
     NativeScrollCursor::Direction autoScrollDirection=NativeScrollCursor::Neutral;
     QTimer* scrollSyncTimer=nullptr;
-    void updateAutoScrollCursor(int distance) {
-        auto direction=distance < -12 ? NativeScrollCursor::Up : distance > 12 ? NativeScrollCursor::Down : NativeScrollCursor::Neutral;
+    void updateAutoScrollCursor(QPoint offset) {
+        const auto direction=NativeScrollCursor::directionForOffset(offset,autoScrollDeadZone);
         if(direction!=autoScrollDirection) { autoScrollDirection=direction; QApplication::changeOverrideCursor(NativeScrollCursor::cursor(direction)); }
 #ifdef Q_OS_WIN
         if(QApplication::platformName()=="windows") if(auto cursor=NativeScrollCursor::handle(direction)) SetCursor(cursor);
@@ -1858,6 +2020,8 @@ private:
     }
     OcrService* ocrService=nullptr;
     QToolBar* ocrToolbar=nullptr;
+    QAction* ocrOfferAction=nullptr;
+    QAction* ocrOfferSeparator=nullptr;
     QLabel* ocrMessage=nullptr;
     QPushButton* ocrApply=nullptr;
     QPushButton* ocrCancel=nullptr;
@@ -1888,17 +2052,22 @@ private:
     void updateOcrBar() {
         updateOcrAction();
         if(!ocrToolbar) return;
+        const bool offer=activeDocument>=0 && ocrPolicy==OcrPolicy::Automatic && documents[activeDocument]->ocrPrompt;
+        if(ocrOfferAction && ocrOfferAction->isVisible()!=offer) {
+            ocrOfferAction->setVisible(offer);
+            ocrOfferSeparator->setVisible(offer);
+            updateToolbarLayout();
+        }
         if(activeDocument<0) { ocrToolbar->hide(); return; }
         const auto& state=*documents[activeDocument];
         const bool running=state.ocrRequested && !state.ocrComplete;
         const bool failed=!state.ocrError.isEmpty();
-        ocrToolbar->setVisible(!professionalMode && (running || failed || (ocrPolicy!=OcrPolicy::Disabled && state.ocrPrompt)));
-        ocrApply->setVisible(state.ocrPrompt || failed);
-        ocrApply->setText(failed ? ocrLabel("Reintentar OCR","Retry OCR") : ocrLabel("Aplicar OCR","Apply OCR"));
+        ocrToolbar->setVisible(!professionalMode && (running || failed));
+        ocrApply->setVisible(failed);
+        ocrApply->setText(ocrLabel("Reintentar OCR","Retry OCR"));
         ocrCancel->setText(running ? ocrLabel("Cancelar","Cancel") : ocrLabel("Ahora no","Not now"));
-        const auto text=failed ? ocrLabel("No se pudo completar el OCR. Podés reintentarlo.","OCR could not be completed. You can try again.") : running
-            ? ocrLabel("Aplicando OCR: página %1 de %2…","Applying OCR: page %1 of %2…").arg(std::clamp(state.ocrNextPage,1,pdf.pageCount())).arg(pdf.pageCount())
-            : ocrLabel("Este PDF parece contener páginas escaneadas. Aplicar OCR permitirá buscar y seleccionar su texto.","This PDF appears to contain scanned pages. Apply OCR to search and select their text.");
+        const auto text=failed ? ocrLabel("No se pudo completar el OCR. Podés reintentarlo.","OCR could not be completed. You can try again.")
+            : running ? ocrLabel("Aplicando OCR: página %1 de %2…","Applying OCR: page %1 of %2…").arg(std::clamp(state.ocrNextPage,1,pdf.pageCount())).arg(pdf.pageCount()) : QString();
         ocrMessage->setText(text); ocrMessage->setToolTip(failed ? text+"\n"+state.ocrError : text);
     }
     void beginDocumentOcr() {
@@ -1951,7 +2120,7 @@ private:
     void processDocumentOcr() {
         if(transferBusy || receivingTransfer) return;
         updateOcrBar();
-        if(!ocrService || ocrService->busy() || activeDocument<0) return;
+        if(activeDocument<0 || (ocrService && ocrService->busy())) return;
         std::unique_lock lock(PdfDocument::apiMutex(),std::try_to_lock);
         if(!lock.owns_lock()) return;
         // Prioritize the visible document, then finish the other open documents.
@@ -2001,6 +2170,7 @@ private:
             showOcrProgress(target);
             ocrRunningDocument=id;
             lock.unlock();
+            if(!ocrService) ocrService=new OcrService(this);
             ocrService->recognize(image,size,[this,id,content,generation,page,size](QVector<PdfDocument::OcrWord> words,QString error){
                 ocrRunningDocument.clear();
                 int index=-1;
@@ -2058,7 +2228,7 @@ private:
     int activeDocument=-1;
     bool changingTabs=false;
     QToolBar* documentToolbar=nullptr;
-    QTabBar* documentTabs=nullptr;
+        DocumentTabBar* documentTabs=nullptr;
     void detachDocument(int index) {
         if(transferBusy || receivingTransfer || !switchDocument(index) || !view->finishText() || !saveSession()) return;
         QDir root(sessionDirectory()); auto manifest=SessionStore::read(root);
@@ -2110,15 +2280,9 @@ private:
             documentTabs->setTabText(i,QFileInfo(path).fileName()+(dirty ? " *" : "")); documentTabs->setTabToolTip(i,path);
         }
         documentTabs->setCurrentIndex(activeDocument);
-        for(int i=0;i<documentTabs->count();++i) {
-            for(auto side:{QTabBar::LeftSide,QTabBar::RightSide}) {
-                if(auto button=documentTabs->tabButton(i,side)) {
-                    button->setEnabled(i==activeDocument);
-                    button->setVisible(i==activeDocument);
-                }
-            }
-        }
+        documentTabs->updateCloseButton(gpdfTr("Cerrar documento"));
         documentToolbar->setVisible(documents.size()>1);
+        updateOcrBar();
     }
     void storeDocument() {
         if(activeDocument<0) return;
@@ -2145,8 +2309,19 @@ private:
     QComboBox* annotationTypeFilter;
     QScrollArea* scroll;
     QLabel* fileDropHint=nullptr;
+    QFrame* fileDropOutline=nullptr;
+    static Qt::DropAction fileDropAction(const QDropEvent* event) {
+        if(event->possibleActions().testFlag(Qt::CopyAction)) return Qt::CopyAction;
+        if(event->possibleActions().testFlag(Qt::LinkAction)) return Qt::LinkAction;
+        return Qt::IgnoreAction;
+    }
+    void clearFileDropHint() {
+        fileDropHint->hide();
+        fileDropOutline->hide();
+    }
     void positionFileDropHint() {
         auto viewport=scroll->viewport();
+        fileDropOutline->setGeometry(QRect(viewport->mapTo(this,QPoint()),viewport->size()));
         const QPoint center=viewport->mapTo(this,viewport->rect().center());
         fileDropHint->move(center-QPoint(fileDropHint->width()/2,fileDropHint->height()/2));
     }
@@ -2294,10 +2469,13 @@ private:
         }
         updatingView=previous;
     }
+    QMessageBox::StandardButton askSaveChanges() {
+        return QMessageBox::question(this,gpdfTr("Cambios pendientes"),gpdfTr("¿Guardar los cambios antes de continuar?"),QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Save);
+    }
     bool confirmDiscard() {
         if(!view->finishText()) return false;
         if(!pdf.dirty()) return true;
-        auto answer=QMessageBox::question(this,gpdfTr("Cambios pendientes"),gpdfTr("¿Guardar los cambios antes de continuar?"),QMessageBox::Save|QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Save);
+        const auto answer=askSaveChanges();
         if(answer==QMessageBox::Cancel) return false;
         if(answer==QMessageBox::Discard) { if(activeDocument>=0) documents[activeDocument]->discardOnExit=true; return true; }
         return save();
@@ -2305,12 +2483,12 @@ private:
     void documentOpened(const QString& path) {
         source=QFileInfo(path).absoluteFilePath();
         { QSignalBlocker scopeBlocker(annotationScope); annotationScope->setCurrentIndex(0); QSignalBlocker typeBlocker(annotationTypeFilter); annotationTypeFilter->setCurrentIndex(0); }
-        togglePanel->setChecked(false); { QSignalBlocker blocker(annotationSearch); annotationSearch->clear(); } resetSearch(); view->newDocument(); refresh(); scroll->verticalScrollBar()->setValue(0);
-        restoreReading(); refreshPersonalBookmarks();
+        togglePanel->setChecked(false); { QSignalBlocker blocker(annotationSearch); annotationSearch->clear(); } resetSearch(); view->newDocument();
+        if(!restoreReading()) { refresh(); scroll->verticalScrollBar()->setValue(0); }
+        refreshPersonalBookmarks();
         rememberFile(source);
     }
-    void openPath(QString path,bool confirm=true) {
-        Q_UNUSED(confirm);
+    void openPath(QString path) {
         if(path.isEmpty()) return;
         path=QFileInfo(path).absoluteFilePath();
         for(int i=0;i<int(documents.size());++i) if((i==activeDocument ? source : documents[i]->path).compare(path,Qt::CaseInsensitive)==0) {
@@ -2325,7 +2503,9 @@ private:
             return;
         }
         auto document=std::make_unique<DocumentState>();
-        if(!document->stored.open(path)) {
+        bool passwordRequired=false;
+        if(!document->stored.open(path,{},&passwordRequired)) {
+            if(!passwordRequired) { error(document->stored.error()); return; }
             bool accepted=false;
             auto password=QInputDialog::getText(this,gpdfTr("Abrir PDF"),gpdfTr("Contraseña (si corresponde):"),QLineEdit::Password,{},&accepted);
             if(!accepted) return;

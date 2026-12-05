@@ -8,7 +8,8 @@
 #include <windows.h>
 #endif
 namespace NativeScrollCursor {
-enum Direction { Up=-1, Neutral=0, Down=1 };
+enum Direction { Neutral, Up, Down, Left, Right, UpLeft, UpRight, DownLeft, DownRight };
+Direction directionForOffset(QPoint offset, int deadZone);
 QCursor cursor(Direction direction);
 #ifdef Q_OS_WIN
 HCURSOR handle(Direction direction);

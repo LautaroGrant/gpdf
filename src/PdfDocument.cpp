@@ -298,10 +298,14 @@ int PdfDocument::moveCommentAnnotation(int sourcePage,int index,int destinationP
 }
 bool PdfDocument::moveTextAnnotation(int index,QPointF topLeft) { std::lock_guard apiGuard(pdfiumMutex);
     if(annotationType(index)!=FPDF_ANNOT_FREETEXT || !canEditAnnotation(index)) return fail(gpdfTr("Seleccionar un cuadro de texto editable."));
-    auto annot=FPDFPage_GetAnnot(page_,index); auto rect=annotationRect(index); auto value=annotationContents(index); auto style=annotationTextStyle(index);
+    auto rect=annotationRect(index);
+    const auto bounds=pageSize();
+    if(rect.width()>bounds.width() || rect.height()>bounds.height())
+        return fail(gpdfTr("El texto no cabe en la página. Elegir un punto más arriba o un comentario más corto."));
+    auto annot=FPDFPage_GetAnnot(page_,index); auto value=annotationContents(index); auto style=annotationTextStyle(index);
     style.width=rect.width(); style.height=rect.height();
-    topLeft.setX(std::clamp(topLeft.x(),0.0,std::max(0.0,pageSize().width()-rect.width())));
-    topLeft.setY(std::clamp(topLeft.y(),rect.height(),pageSize().height()));
+    topLeft.setX(std::clamp(topLeft.x(),0.0,bounds.width()-rect.width()));
+    topLeft.setY(std::clamp(topLeft.y(),rect.height(),bounds.height()));
     FS_RECTF oldRect{}; FPDFAnnot_GetRect(annot,&oldRect);
     auto size=FPDFAnnot_GetAP(annot,FPDF_ANNOT_APPEARANCEMODE_NORMAL,nullptr,0); QVector<unsigned short> appearance(size/2);
     if(size) FPDFAnnot_GetAP(annot,FPDF_ANNOT_APPEARANCEMODE_NORMAL,appearance.data(),size);
@@ -406,7 +410,8 @@ void PdfDocument::close() { std::lock_guard apiGuard(pdfiumMutex);
     if (doc_) FPDF_CloseDocument(doc_);
     doc_ = nullptr; bytes_.clear(); dirty_ = false;
 }
-bool PdfDocument::open(const QString& path, const QByteArray& password) {
+bool PdfDocument::open(const QString& path, const QByteArray& password, bool* passwordRequired) {
+    if(passwordRequired) *passwordRequired=false;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) { std::lock_guard apiGuard(pdfiumMutex); return fail(file.errorString()); }
     QByteArray bytes = file.readAll();
@@ -414,7 +419,11 @@ bool PdfDocument::open(const QString& path, const QByteArray& password) {
     std::lock_guard apiGuard(pdfiumMutex);
     if(readError!=QFileDevice::NoError) return fail(readMessage);
     auto next = FPDF_LoadMemDocument64(bytes.constData(), size_t(bytes.size()), password.constData());
-    if (!next) return fail(QString(gpdfTr("No se pudo abrir el PDF (error %1). Puede requerir una contraseña.")).arg(FPDF_GetLastError()));
+    if (!next) {
+        const auto error=FPDF_GetLastError();
+        if(passwordRequired) *passwordRequired=error==FPDF_ERR_PASSWORD;
+        return fail(QString(gpdfTr("No se pudo abrir el PDF (error %1). Puede requerir una contraseña.")).arg(error));
+    }
     // Validate the first page before replacing the current document and its undo history.
     auto firstPage=FPDF_LoadPage(next,0);
     if(!firstPage) { FPDF_CloseDocument(next); return fail(gpdfTr("El PDF no contiene una primera página válida.")); }
